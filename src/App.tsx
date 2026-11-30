@@ -644,6 +644,9 @@ export default function App() {
               isFullScreen={isDashboardFullScreen}
               onToggleFullScreen={handleToggleDashboardFullScreen}
               isActive={isExecutiveDashboard}
+              onSyncGoogleSheet={handleSyncGas}
+              isSyncingSheet={isSyncing}
+              dataSourceType={gasConfig.dataSourceType}
             />
           </div>
         )}

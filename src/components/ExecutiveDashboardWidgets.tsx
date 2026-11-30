@@ -9,6 +9,7 @@ export type SidebarLens =
   | 'regional'
   | 'market_share'
   | 'product_mix'
+  | 'review_sku'
   | 'channel_growth'
   | 'promo_ba'
   | 'finance_bills'

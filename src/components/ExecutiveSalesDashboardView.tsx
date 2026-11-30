@@ -24,6 +24,7 @@ import {
   buildExecutiveCoreSnapshot,
   buildMarketShareLensData,
   buildProductMixLensData,
+  buildReviewSkuLensData,
   buildChannelGrowthLensData,
   buildPromoBaLensData,
   buildMonthlyProfitHrSummary,
@@ -33,6 +34,7 @@ import {
   ExecutiveCoreSnapshot,
   MarketShareLensData,
   ProductMixLensData,
+  ReviewSkuLensData,
   PromoBaLensData,
   TargetsAlertsLensData,
   MonthlyProfitHrSummary,
@@ -72,6 +74,7 @@ import {
   TargetsAlertsHeaderCards,
 } from './ExecutiveDashboardMidPanels';
 import { AchieveQuartalDashboardPanel } from './ExecutiveDashboardQuartalPanel';
+import { ExecutiveDashboardReviewSkuPanel } from './ExecutiveDashboardReviewSkuPanel';
 import {
   Camera,
   Loader2,
@@ -124,6 +127,9 @@ interface ExecutiveSalesDashboardViewProps {
   isFullScreen?: boolean;
   onToggleFullScreen?: () => void;
   isActive?: boolean;
+  onSyncGoogleSheet?: () => void;
+  isSyncingSheet?: boolean;
+  dataSourceType?: 'sample' | 'google_sheet' | 'imported_csv';
 }
 
 let cachedKpiSalesItems: KpiSalesScorecardItem[] | null = null;
@@ -5069,6 +5075,9 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
   isFullScreen = false,
   onToggleFullScreen,
   isActive = true,
+  onSyncGoogleSheet,
+  isSyncingSheet = false,
+  dataSourceType = 'sample',
 }) => {
   // 2-tier lens state for instant 0ms sidebar button feedback
   const [uiLens, setUiLens] = useState<SidebarLens>('overview');
@@ -5199,6 +5208,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     monthlySpvTargets?: ReturnType<typeof buildMonthlySpvTargetsMap>;
     marketShare?: { tick: number; data: MarketShareLensData };
     productMix?: ProductMixLensData;
+    reviewSku?: ReviewSkuLensData;
     channelGrowth?: ReturnType<typeof buildChannelGrowthLensData>;
     promoBa?: { tick: number; data: PromoBaLensData };
     monthlyProfit?: MonthlyProfitHrSummary;
@@ -5234,6 +5244,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     lensCache.trendByMode = {};
     lensCache.monthlySpvTargets = undefined;
     lensCache.productMix = undefined;
+    lensCache.reviewSku = undefined;
     lensCache.channelGrowth = undefined;
     lensCache.monthlyProfit = undefined;
     lensCache.targetsAlerts = undefined;
@@ -5243,6 +5254,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
   const needTrenBulanan = activeLens === 'tren_bulanan' || visitedLenses.has('tren_bulanan');
   const needMarketShare = activeLens === 'market_share' || visitedLenses.has('market_share');
   const needProductMix = activeLens === 'product_mix' || visitedLenses.has('product_mix');
+  const needReviewSku = activeLens === 'review_sku' || visitedLenses.has('review_sku');
   const needChannelGrowth = activeLens === 'channel_growth' || visitedLenses.has('channel_growth');
   const needPromoBa = activeLens === 'promo_ba' || visitedLenses.has('promo_ba');
   const needFinanceBills = activeLens === 'finance_bills' || visitedLenses.has('finance_bills');
@@ -5311,6 +5323,18 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     }
     return lensCacheRef.current.productMix;
   }, [needProductMix, filteredRecords, deferredDayRange]);
+
+  const reviewSkuData = useMemo(() => {
+    if (!needReviewSku) return null;
+    if (!lensCacheRef.current.reviewSku) {
+      lensCacheRef.current.reviewSku = buildReviewSkuLensData(
+        allRecords,
+        filters,
+        deferredDayRange
+      );
+    }
+    return lensCacheRef.current.reviewSku;
+  }, [needReviewSku, allRecords, filters, deferredDayRange]);
 
   const channelGrowthRows = useMemo(() => {
     if (!needChannelGrowth) return null;
@@ -5461,6 +5485,15 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
         }
       },
       () => {
+        if (!lensCacheRef.current.reviewSku) {
+          lensCacheRef.current.reviewSku = buildReviewSkuLensData(
+            allRecords,
+            filters,
+            deferredDayRange
+          );
+        }
+      },
+      () => {
         if (!lensCacheRef.current.channelGrowth) {
           lensCacheRef.current.channelGrowth = buildChannelGrowthLensData(
             allRecords,
@@ -5587,6 +5620,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
       { id: 'regional', label: 'Area & Tim Sales', icon: <MapPin className="w-3.5 h-3.5" /> },
       { id: 'market_share', label: 'Market Share MG', icon: <PieChartIcon className="w-3.5 h-3.5" /> },
       { id: 'product_mix', label: 'Brand, Kategori & SKU', icon: <Layers className="w-3.5 h-3.5" /> },
+      { id: 'review_sku', label: 'Review SKU', icon: <TrendingDown className="w-3.5 h-3.5" /> },
       { id: 'channel_growth', label: 'Growth & BA vs Non-BA', icon: <TrendingUp className="w-3.5 h-3.5" /> },
       { id: 'promo_ba', label: 'Tim BA, Promo & Visit', icon: <Tag className="w-3.5 h-3.5" /> },
       { id: 'finance_bills', label: 'Profit, Cost & Tagihan', icon: <Wallet className="w-3.5 h-3.5" /> },
@@ -6050,6 +6084,22 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
               <ProductMixDashboardPanel
                 productMixData={productMixData}
                 onNavigateTab={onNavigateTab}
+              />
+            </div>
+          )}
+
+          {needReviewSku && reviewSkuData && (
+            <div
+              className={activeLens === 'review_sku' ? 'flex-1 flex flex-col' : 'hidden'}
+              data-capture-hide={activeLens !== 'review_sku' ? 'true' : undefined}
+            >
+              <ExecutiveDashboardReviewSkuPanel
+                reviewSkuData={reviewSkuData}
+                ketFilter={filters.KET}
+                onNavigateTab={onNavigateTab}
+                onSyncGoogleSheet={onSyncGoogleSheet}
+                isSyncingSheet={isSyncingSheet}
+                dataSourceType={dataSourceType}
               />
             </div>
           )}

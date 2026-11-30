@@ -32,6 +32,7 @@ import {
   isNewProduct,
   CategoryDetailData,
   MONTH_NAMES_ID,
+  MONTH_ORDER,
 } from '../utils/analytics';
 import {
   aggregateTargetMatrix,
@@ -307,6 +308,130 @@ export interface ProductMixLensData {
   topCategories: CategoryDetailData[];
   topSkus: DimensionPerformance[];
   slowMovingSkus: SlowMovingSkuItem[];
+}
+
+export interface ReviewSkuStoreDropDetail {
+  storeName: string;
+  region: string;
+  salesName: string;
+  baName: string;
+  prevSellOutVal: number;
+  currSellOutVal: number;
+  sellOutDrop: number;
+  sellOutDropPct: number;
+  prevSellOutQty: number;
+  currSellOutQty: number;
+  prevSellInVal: number;
+  currSellInVal: number;
+  sellInDrop: number;
+  sellInDropPct: number;
+  prevSellInQty: number;
+  currSellInQty: number;
+  maxChannelDrop: number;
+  dominantDropChannel: 'SELL OUT' | 'SELL IN';
+}
+
+export interface ReviewStoreSkuDropEntry {
+  sku: string;
+  brand: string;
+  category: string;
+  prevSellOutVal: number;
+  currSellOutVal: number;
+  sellOutDrop: number;
+  sellOutDropPct: number;
+  prevSellOutQty: number;
+  currSellOutQty: number;
+  prevSellInVal: number;
+  currSellInVal: number;
+  sellInDrop: number;
+  sellInDropPct: number;
+  prevSellInQty: number;
+  currSellInQty: number;
+  maxChannelDrop: number;
+  dominantDropChannel: 'SELL OUT' | 'SELL IN';
+}
+
+export interface ReviewStoreDropSummary {
+  storeName: string;
+  region: string;
+  salesName: string;
+  baName: string;
+  prevSellOutVal: number;
+  currSellOutVal: number;
+  sellOutDelta: number;
+  sellOutDrop: number;
+  sellOutDropPct: number;
+  prevSellOutQty: number;
+  currSellOutQty: number;
+  sellOutDroppedSkuCount: number;
+  prevSellInVal: number;
+  currSellInVal: number;
+  sellInDelta: number;
+  sellInDrop: number;
+  sellInDropPct: number;
+  prevSellInQty: number;
+  currSellInQty: number;
+  sellInDroppedSkuCount: number;
+  maxChannelDrop: number;
+  dominantDropChannel: 'SELL OUT' | 'SELL IN';
+  droppedSkus: ReviewStoreSkuDropEntry[];
+}
+
+export interface ReviewSkuDropItem {
+  sku: string;
+  brand: string;
+  category: string;
+  productStatus: string;
+  prevSellOutVal: number;
+  currSellOutVal: number;
+  sellOutDelta: number;
+  sellOutDrop: number;
+  sellOutDropPct: number;
+  prevSellOutQty: number;
+  currSellOutQty: number;
+  sellOutQtyDelta: number;
+  prevSellOutStores: number;
+  currSellOutStores: number;
+  prevSellInVal: number;
+  currSellInVal: number;
+  sellInDelta: number;
+  sellInDrop: number;
+  sellInDropPct: number;
+  prevSellInQty: number;
+  currSellInQty: number;
+  sellInQtyDelta: number;
+  prevSellInStores: number;
+  currSellInStores: number;
+  maxChannelDrop: number;
+  dominantDropChannel: 'SELL OUT' | 'SELL IN';
+  sellOutDroppedStores: ReviewSkuStoreDropDetail[];
+  sellInDroppedStores: ReviewSkuStoreDropDetail[];
+  combinedDroppedStores: ReviewSkuStoreDropDetail[];
+}
+
+export interface ReviewSkuLensData {
+  activeYear: number;
+  currentMonthKey: string;
+  previousMonthKey: string;
+  currentPeriodLabel: string;
+  previousPeriodLabel: string;
+  totalSourceRows: number;
+  scopedRowsCount: number;
+  sellOutDroppedSkus: ReviewSkuDropItem[];
+  sellInDroppedSkus: ReviewSkuDropItem[];
+  combinedDroppedSkus: ReviewSkuDropItem[];
+  sellOutDroppedStoresList: ReviewStoreDropSummary[];
+  sellInDroppedStoresList: ReviewStoreDropSummary[];
+  combinedDroppedStoresList: ReviewStoreDropSummary[];
+  totalSellOutDropAmount: number;
+  totalSellInDropAmount: number;
+  totalSellOutDroppedCount: number;
+  totalSellInDroppedCount: number;
+  totalSellOutCurr: number;
+  totalSellOutPrev: number;
+  totalSellInCurr: number;
+  totalSellInPrev: number;
+  totalReviewedSkuCount: number;
 }
 
 export interface MarketShareLensData {
@@ -1854,6 +1979,668 @@ export function buildProductMixLensData(
   productMixLensLru.unshift({ filteredRecords, daySig, result });
   if (productMixLensLru.length > 4) {
     productMixLensLru.pop();
+  }
+  return result;
+}
+
+const reviewSkuLensLru: Array<{
+  allRecords: TransactionRecord[];
+  key: string;
+  result: ReviewSkuLensData;
+}> = [];
+
+export function buildReviewSkuLensData(
+  allRecords: TransactionRecord[],
+  filters: DashboardFilters,
+  dayRange?: ExecutiveDayRange
+): ReviewSkuLensData {
+  const normDay = normalizeDayRange(dayRange);
+  const nonKetFilters: DashboardFilters = {
+    ...filters,
+    KET: 'ALL',
+  };
+  const key = [
+    buildProfitFilterSig(nonKetFilters),
+    filters.BULAN || 'ALL',
+    normDay.label || '',
+  ].join('||');
+
+  for (let i = 0; i < reviewSkuLensLru.length; i++) {
+    const entry = reviewSkuLensLru[i];
+    if (entry.allRecords === allRecords && entry.key === key) {
+      if (i > 0) {
+        reviewSkuLensLru.splice(i, 1);
+        reviewSkuLensLru.unshift(entry);
+      }
+      return entry.result;
+    }
+  }
+
+  // Filter all non-period & non-KET dimensions so both Sell Out & Sell In MoM drops are always computed accurately
+  const scopedRecords = filterRecords(allRecords, {
+    ...nonKetFilters,
+    BULAN: 'ALL',
+    TAHUN: 'ALL',
+  });
+
+  // Resolve active year
+  let activeYear = 2026;
+  let hasAnyParsedYear = false;
+  if (filters.TAHUN && filters.TAHUN !== 'ALL') {
+    const y = Number(filters.TAHUN);
+    if (!isNaN(y) && y > 1900) {
+      activeYear = y;
+      hasAnyParsedYear = true;
+    }
+  } else {
+    let maxYear = 0;
+    const yearPool = scopedRecords.length > 0 ? scopedRecords : allRecords;
+    for (let i = 0; i < yearPool.length; i++) {
+      const y = resolveRecordMonthAndYear(yearPool[i]).year;
+      if (y > 1900) {
+        hasAnyParsedYear = true;
+        if (y > maxYear) maxYear = y;
+      }
+    }
+    if (maxYear > 0) activeYear = maxYear;
+  }
+
+  // Resolve current month & previous month (MoM)
+  let currentMonthKey = '';
+  if (filters.BULAN && filters.BULAN !== 'ALL') {
+    const rawM = filters.BULAN.trim().toUpperCase();
+    if (MONTH_ORDER[rawM]) {
+      currentMonthKey = MONTH_NAMES_ID[MONTH_ORDER[rawM] - 1] || rawM;
+    } else {
+      const matched = MONTHS_12.find((m) => rawM.includes(m));
+      currentMonthKey = matched || rawM;
+    }
+  } else {
+    const monthSet = new Set<string>();
+    const monthPool = scopedRecords.length > 0 ? scopedRecords : allRecords;
+    for (let i = 0; i < monthPool.length; i++) {
+      const p = resolveRecordMonthAndYear(monthPool[i]);
+      if ((p.year === activeYear || p.year === 0) && p.month && MONTH_ORDER[p.month]) {
+        monthSet.add(p.month);
+      }
+    }
+    const sortedMonths = Array.from(monthSet).sort(
+      (a, b) => (MONTH_ORDER[b] || 0) - (MONTH_ORDER[a] || 0)
+    );
+    currentMonthKey = sortedMonths[0] || 'OKTOBER';
+  }
+
+  const currentMonthNum = MONTH_ORDER[currentMonthKey] || 10;
+  const prevMonthNum = currentMonthNum > 1 ? currentMonthNum - 1 : 12;
+  const prevYear = currentMonthNum > 1 ? activeYear : activeYear - 1;
+  const previousMonthKey = MONTH_NAMES_ID[prevMonthNum - 1] || 'SEPTEMBER';
+
+  const currMonthDisplay = FULL_MONTH_LABELS[currentMonthKey] || currentMonthKey;
+  const prevMonthDisplay = FULL_MONTH_LABELS[previousMonthKey] || previousMonthKey;
+  const daySuffix = normDay.active ? ` (${normDay.label})` : '';
+  const currentPeriodLabel = `${currMonthDisplay} ${activeYear}${daySuffix}`;
+  const previousPeriodLabel = `${prevMonthDisplay} ${prevYear}${daySuffix}`;
+
+  type SkuStoreAcc = {
+    storeName: string;
+    region: string;
+    salesName: string;
+    baName: string;
+    prevSellOutVal: number;
+    currSellOutVal: number;
+    prevSellOutQty: number;
+    currSellOutQty: number;
+    prevSellInVal: number;
+    currSellInVal: number;
+    prevSellInQty: number;
+    currSellInQty: number;
+  };
+
+  type SkuAcc = {
+    sku: string;
+    brands: Record<string, number>;
+    categories: Record<string, number>;
+    productStatus: string;
+    prevSellOutVal: number;
+    currSellOutVal: number;
+    prevSellOutQty: number;
+    currSellOutQty: number;
+    prevSellOutStores: Set<string>;
+    currSellOutStores: Set<string>;
+    prevSellInVal: number;
+    currSellInVal: number;
+    prevSellInQty: number;
+    currSellInQty: number;
+    prevSellInStores: Set<string>;
+    currSellInStores: Set<string>;
+    stores: Map<string, SkuStoreAcc>;
+  };
+
+  type StoreTotalAcc = {
+    storeName: string;
+    regions: Record<string, number>;
+    salesNames: Record<string, number>;
+    baNames: Record<string, number>;
+    prevSellOutVal: number;
+    currSellOutVal: number;
+    prevSellOutQty: number;
+    currSellOutQty: number;
+    prevSellInVal: number;
+    currSellInVal: number;
+    prevSellInQty: number;
+    currSellInQty: number;
+    skus: Map<
+      string,
+      {
+        sku: string;
+        brand: string;
+        category: string;
+        prevSellOutVal: number;
+        currSellOutVal: number;
+        prevSellOutQty: number;
+        currSellOutQty: number;
+        prevSellInVal: number;
+        currSellInVal: number;
+        prevSellInQty: number;
+        currSellInQty: number;
+      }
+    >;
+  };
+
+  const skuMap = new Map<string, SkuAcc>();
+  const storeMap = new Map<string, StoreTotalAcc>();
+  let totalSellOutCurr = 0;
+  let totalSellOutPrev = 0;
+  let totalSellInCurr = 0;
+  let totalSellInPrev = 0;
+  let scopedRowsCount = 0;
+
+  for (let i = 0; i < scopedRecords.length; i++) {
+    const r = scopedRecords[i];
+    const p = resolveRecordMonthAndYear(r);
+    if (!p.month) continue;
+
+    const isCurrent =
+      p.month === currentMonthKey && (p.year === activeYear || p.year === 0);
+    const isPrevious =
+      p.month === previousMonthKey &&
+      (p.year === prevYear ||
+        (!hasAnyParsedYear && p.year === 0) ||
+        (prevYear === activeYear && p.year === 0));
+
+    if (!isCurrent && !isPrevious) continue;
+
+    if (normDay.active) {
+      const d = getRecordDayOfMonth(r);
+      if (d === null || d < normDay.startDay || d > normDay.endDay) continue;
+    }
+
+    const ketRawUpper = (r.KET || '').toUpperCase().trim();
+    const ket = ketRawUpper === 'SELLIN' ? 'SELL IN' : classifyRecordKet(r.KET);
+    if (ket !== 'SELL OUT' && ket !== 'SELL IN') continue;
+
+    const rawSku = String(r.SKU || r.SPU || r.NO_SKU || '').trim();
+    const skuNorm = rawSku.toUpperCase();
+    if (
+      !skuNorm ||
+      skuNorm === 'N/A' ||
+      skuNorm === '-' ||
+      skuNorm === 'NONE' ||
+      skuNorm === 'UNKNOWN'
+    ) {
+      continue;
+    }
+
+    scopedRowsCount += 1;
+
+    const val = Number(r.VALUE) || 0;
+    const qty = Number(r.QTY) || 0;
+    const rawStore = String(r.NAMA_STORE || '').trim().replace(/\s+/g, ' ');
+    const storeDisplay = rawStore || 'Toko Tidak Diketahui';
+    const storeKey = storeDisplay.toUpperCase();
+    const regionVal = String(r.COVER_AREA || r.REGION || '-').trim() || '-';
+    const salesVal = String(r.SALES || '-').trim() || '-';
+    const baRaw = String(r.BA || '').trim();
+    const baVal =
+      baRaw && baRaw !== '-' && baRaw.toUpperCase() !== 'UNKNOWN' && !isPlaceholderBaName(baRaw, rawStore)
+        ? baRaw
+        : '';
+    const bKey = String(r.BRAND || '-').trim() || '-';
+    const mappedCat =
+      mapRecordToDashboardTopCategory(r) ||
+      String(r.KATEGORI || '').trim().toUpperCase() ||
+      detectCategoryFromSku(r.SKU, r.BRAND).toUpperCase() ||
+      '-';
+
+    // 1) Accumulate per-SKU + per-SKU-store
+    let acc = skuMap.get(skuNorm);
+    if (!acc) {
+      acc = {
+        sku: rawSku,
+        brands: {},
+        categories: {},
+        productStatus: '',
+        prevSellOutVal: 0,
+        currSellOutVal: 0,
+        prevSellOutQty: 0,
+        currSellOutQty: 0,
+        prevSellOutStores: new Set<string>(),
+        currSellOutStores: new Set<string>(),
+        prevSellInVal: 0,
+        currSellInVal: 0,
+        prevSellInQty: 0,
+        currSellInQty: 0,
+        prevSellInStores: new Set<string>(),
+        currSellInStores: new Set<string>(),
+        stores: new Map<string, SkuStoreAcc>(),
+      };
+      skuMap.set(skuNorm, acc);
+    }
+
+    acc.brands[bKey] = (acc.brands[bKey] || 0) + Math.max(1, Math.abs(val));
+    acc.categories[mappedCat] = (acc.categories[mappedCat] || 0) + Math.max(1, Math.abs(val));
+    if (!acc.productStatus && r.STATUS_PRODUK && String(r.STATUS_PRODUK).trim()) {
+      acc.productStatus = String(r.STATUS_PRODUK).trim();
+    }
+
+    let skuStore = acc.stores.get(storeKey);
+    if (!skuStore) {
+      skuStore = {
+        storeName: storeDisplay,
+        region: regionVal,
+        salesName: salesVal,
+        baName: baVal,
+        prevSellOutVal: 0,
+        currSellOutVal: 0,
+        prevSellOutQty: 0,
+        currSellOutQty: 0,
+        prevSellInVal: 0,
+        currSellInVal: 0,
+        prevSellInQty: 0,
+        currSellInQty: 0,
+      };
+      acc.stores.set(storeKey, skuStore);
+    } else {
+      if (skuStore.region === '-' && regionVal !== '-') skuStore.region = regionVal;
+      if (skuStore.salesName === '-' && salesVal !== '-') skuStore.salesName = salesVal;
+      if (!skuStore.baName && baVal) skuStore.baName = baVal;
+    }
+
+    // 2) Accumulate per-Store + per-Store-SKU
+    let stAcc = storeMap.get(storeKey);
+    if (!stAcc) {
+      stAcc = {
+        storeName: storeDisplay,
+        regions: {},
+        salesNames: {},
+        baNames: {},
+        prevSellOutVal: 0,
+        currSellOutVal: 0,
+        prevSellOutQty: 0,
+        currSellOutQty: 0,
+        prevSellInVal: 0,
+        currSellInVal: 0,
+        prevSellInQty: 0,
+        currSellInQty: 0,
+        skus: new Map(),
+      };
+      storeMap.set(storeKey, stAcc);
+    }
+    stAcc.regions[regionVal] = (stAcc.regions[regionVal] || 0) + Math.max(1, Math.abs(val));
+    stAcc.salesNames[salesVal] = (stAcc.salesNames[salesVal] || 0) + Math.max(1, Math.abs(val));
+    if (baVal) stAcc.baNames[baVal] = (stAcc.baNames[baVal] || 0) + Math.max(1, Math.abs(val));
+
+    let stSku = stAcc.skus.get(skuNorm);
+    if (!stSku) {
+      stSku = {
+        sku: rawSku,
+        brand: bKey,
+        category: mappedCat,
+        prevSellOutVal: 0,
+        currSellOutVal: 0,
+        prevSellOutQty: 0,
+        currSellOutQty: 0,
+        prevSellInVal: 0,
+        currSellInVal: 0,
+        prevSellInQty: 0,
+        currSellInQty: 0,
+      };
+      stAcc.skus.set(skuNorm, stSku);
+    }
+
+    if (ket === 'SELL OUT') {
+      if (isCurrent) {
+        acc.currSellOutVal += val;
+        acc.currSellOutQty += qty;
+        skuStore.currSellOutVal += val;
+        skuStore.currSellOutQty += qty;
+        stAcc.currSellOutVal += val;
+        stAcc.currSellOutQty += qty;
+        stSku.currSellOutVal += val;
+        stSku.currSellOutQty += qty;
+        totalSellOutCurr += val;
+        if (rawStore && val > 0) acc.currSellOutStores.add(storeKey);
+      } else {
+        acc.prevSellOutVal += val;
+        acc.prevSellOutQty += qty;
+        skuStore.prevSellOutVal += val;
+        skuStore.prevSellOutQty += qty;
+        stAcc.prevSellOutVal += val;
+        stAcc.prevSellOutQty += qty;
+        stSku.prevSellOutVal += val;
+        stSku.prevSellOutQty += qty;
+        totalSellOutPrev += val;
+        if (rawStore && val > 0) acc.prevSellOutStores.add(storeKey);
+      }
+    } else {
+      if (isCurrent) {
+        acc.currSellInVal += val;
+        acc.currSellInQty += qty;
+        skuStore.currSellInVal += val;
+        skuStore.currSellInQty += qty;
+        stAcc.currSellInVal += val;
+        stAcc.currSellInQty += qty;
+        stSku.currSellInVal += val;
+        stSku.currSellInQty += qty;
+        totalSellInCurr += val;
+        if (rawStore && val > 0) acc.currSellInStores.add(storeKey);
+      } else {
+        acc.prevSellInVal += val;
+        acc.prevSellInQty += qty;
+        skuStore.prevSellInVal += val;
+        skuStore.prevSellInQty += qty;
+        stAcc.prevSellInVal += val;
+        stAcc.prevSellInQty += qty;
+        stSku.prevSellInVal += val;
+        stSku.prevSellInQty += qty;
+        totalSellInPrev += val;
+        if (rawStore && val > 0) acc.prevSellInStores.add(storeKey);
+      }
+    }
+  }
+
+  const allItems: ReviewSkuDropItem[] = [];
+  skuMap.forEach((acc) => {
+    const primaryBrand =
+      Object.entries(acc.brands).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+    const primaryCategory =
+      Object.entries(acc.categories).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+
+    const sellOutDelta = acc.currSellOutVal - acc.prevSellOutVal;
+    const sellOutDrop =
+      acc.prevSellOutVal > acc.currSellOutVal ? acc.prevSellOutVal - acc.currSellOutVal : 0;
+    const sellOutDropPct =
+      acc.prevSellOutVal > 0
+        ? Math.round(((acc.currSellOutVal - acc.prevSellOutVal) / acc.prevSellOutVal) * 1000) / 10
+        : 0;
+
+    const sellInDelta = acc.currSellInVal - acc.prevSellInVal;
+    const sellInDrop =
+      acc.prevSellInVal > acc.currSellInVal ? acc.prevSellInVal - acc.currSellInVal : 0;
+    const sellInDropPct =
+      acc.prevSellInVal > 0
+        ? Math.round(((acc.currSellInVal - acc.prevSellInVal) / acc.prevSellInVal) * 1000) / 10
+        : 0;
+
+    const maxChannelDrop = Math.max(sellOutDrop, sellInDrop);
+    const dominantDropChannel: 'SELL OUT' | 'SELL IN' =
+      sellOutDrop >= sellInDrop ? 'SELL OUT' : 'SELL IN';
+
+    const storeDetails: ReviewSkuStoreDropDetail[] = [];
+    acc.stores.forEach((st) => {
+      const stOutDrop =
+        st.prevSellOutVal > st.currSellOutVal ? st.prevSellOutVal - st.currSellOutVal : 0;
+      const stOutDropPct =
+        st.prevSellOutVal > 0
+          ? Math.round(((st.currSellOutVal - st.prevSellOutVal) / st.prevSellOutVal) * 1000) / 10
+          : 0;
+      const stInDrop =
+        st.prevSellInVal > st.currSellInVal ? st.prevSellInVal - st.currSellInVal : 0;
+      const stInDropPct =
+        st.prevSellInVal > 0
+          ? Math.round(((st.currSellInVal - st.prevSellInVal) / st.prevSellInVal) * 1000) / 10
+          : 0;
+      if (stOutDrop <= 0 && stInDrop <= 0) return;
+
+      storeDetails.push({
+        storeName: st.storeName,
+        region: st.region,
+        salesName: st.salesName,
+        baName: st.baName,
+        prevSellOutVal: st.prevSellOutVal,
+        currSellOutVal: st.currSellOutVal,
+        sellOutDrop: stOutDrop,
+        sellOutDropPct: stOutDropPct,
+        prevSellOutQty: st.prevSellOutQty,
+        currSellOutQty: st.currSellOutQty,
+        prevSellInVal: st.prevSellInVal,
+        currSellInVal: st.currSellInVal,
+        sellInDrop: stInDrop,
+        sellInDropPct: stInDropPct,
+        prevSellInQty: st.prevSellInQty,
+        currSellInQty: st.currSellInQty,
+        maxChannelDrop: Math.max(stOutDrop, stInDrop),
+        dominantDropChannel: stOutDrop >= stInDrop ? 'SELL OUT' : 'SELL IN',
+      });
+    });
+
+    const sellOutDroppedStores = storeDetails
+      .filter((s) => s.sellOutDrop > 0)
+      .sort((a, b) => b.sellOutDrop - a.sellOutDrop);
+    const sellInDroppedStores = storeDetails
+      .filter((s) => s.sellInDrop > 0)
+      .sort((a, b) => b.sellInDrop - a.sellInDrop);
+    const combinedDroppedStores = [...storeDetails].sort(
+      (a, b) => b.maxChannelDrop - a.maxChannelDrop
+    );
+
+    allItems.push({
+      sku: acc.sku,
+      brand: primaryBrand,
+      category: primaryCategory,
+      productStatus: acc.productStatus || 'Reguler',
+      prevSellOutVal: acc.prevSellOutVal,
+      currSellOutVal: acc.currSellOutVal,
+      sellOutDelta,
+      sellOutDrop,
+      sellOutDropPct,
+      prevSellOutQty: acc.prevSellOutQty,
+      currSellOutQty: acc.currSellOutQty,
+      sellOutQtyDelta: acc.currSellOutQty - acc.prevSellOutQty,
+      prevSellOutStores: acc.prevSellOutStores.size,
+      currSellOutStores: acc.currSellOutStores.size,
+      prevSellInVal: acc.prevSellInVal,
+      currSellInVal: acc.currSellInVal,
+      sellInDelta,
+      sellInDrop,
+      sellInDropPct,
+      prevSellInQty: acc.prevSellInQty,
+      currSellInQty: acc.currSellInQty,
+      sellInQtyDelta: acc.currSellInQty - acc.prevSellInQty,
+      prevSellInStores: acc.prevSellInStores.size,
+      currSellInStores: acc.currSellInStores.size,
+      maxChannelDrop,
+      dominantDropChannel,
+      sellOutDroppedStores,
+      sellInDroppedStores,
+      combinedDroppedStores,
+    });
+  });
+
+  const sellOutDroppedSkus = allItems
+    .filter((item) => item.sellOutDrop > 0)
+    .sort((a, b) => {
+      if (b.sellOutDrop !== a.sellOutDrop) return b.sellOutDrop - a.sellOutDrop;
+      if (a.sellOutDropPct !== b.sellOutDropPct) return a.sellOutDropPct - b.sellOutDropPct;
+      return b.prevSellOutVal - a.prevSellOutVal;
+    });
+
+  const sellInDroppedSkus = allItems
+    .filter((item) => item.sellInDrop > 0)
+    .sort((a, b) => {
+      if (b.sellInDrop !== a.sellInDrop) return b.sellInDrop - a.sellInDrop;
+      if (a.sellInDropPct !== b.sellInDropPct) return a.sellInDropPct - b.sellInDropPct;
+      return b.prevSellInVal - a.prevSellInVal;
+    });
+
+  const combinedDroppedSkus = allItems
+    .filter((item) => item.sellOutDrop > 0 || item.sellInDrop > 0)
+    .sort((a, b) => {
+      if (b.maxChannelDrop !== a.maxChannelDrop) return b.maxChannelDrop - a.maxChannelDrop;
+      return b.sellOutDrop + b.sellInDrop - (a.sellOutDrop + a.sellInDrop);
+    });
+
+  // Build store-level drop summaries
+  const allStoreDrops: ReviewStoreDropSummary[] = [];
+  storeMap.forEach((stAcc) => {
+    const primaryRegion =
+      Object.entries(stAcc.regions).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+    const primarySales =
+      Object.entries(stAcc.salesNames).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+    const primaryBa =
+      Object.entries(stAcc.baNames).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+
+    const sellOutDelta = stAcc.currSellOutVal - stAcc.prevSellOutVal;
+    const sellOutDrop =
+      stAcc.prevSellOutVal > stAcc.currSellOutVal
+        ? stAcc.prevSellOutVal - stAcc.currSellOutVal
+        : 0;
+    const sellOutDropPct =
+      stAcc.prevSellOutVal > 0
+        ? Math.round(((stAcc.currSellOutVal - stAcc.prevSellOutVal) / stAcc.prevSellOutVal) * 1000) / 10
+        : 0;
+
+    const sellInDelta = stAcc.currSellInVal - stAcc.prevSellInVal;
+    const sellInDrop =
+      stAcc.prevSellInVal > stAcc.currSellInVal
+        ? stAcc.prevSellInVal - stAcc.currSellInVal
+        : 0;
+    const sellInDropPct =
+      stAcc.prevSellInVal > 0
+        ? Math.round(((stAcc.currSellInVal - stAcc.prevSellInVal) / stAcc.prevSellInVal) * 1000) / 10
+        : 0;
+
+    const droppedSkus: ReviewStoreSkuDropEntry[] = [];
+    let sellOutDroppedSkuCount = 0;
+    let sellInDroppedSkuCount = 0;
+
+    stAcc.skus.forEach((sk) => {
+      const skOutDrop =
+        sk.prevSellOutVal > sk.currSellOutVal ? sk.prevSellOutVal - sk.currSellOutVal : 0;
+      const skOutDropPct =
+        sk.prevSellOutVal > 0
+          ? Math.round(((sk.currSellOutVal - sk.prevSellOutVal) / sk.prevSellOutVal) * 1000) / 10
+          : 0;
+      const skInDrop =
+        sk.prevSellInVal > sk.currSellInVal ? sk.prevSellInVal - sk.currSellInVal : 0;
+      const skInDropPct =
+        sk.prevSellInVal > 0
+          ? Math.round(((sk.currSellInVal - sk.prevSellInVal) / sk.prevSellInVal) * 1000) / 10
+          : 0;
+      if (skOutDrop > 0) sellOutDroppedSkuCount += 1;
+      if (skInDrop > 0) sellInDroppedSkuCount += 1;
+      if (skOutDrop <= 0 && skInDrop <= 0) return;
+
+      droppedSkus.push({
+        sku: sk.sku,
+        brand: sk.brand,
+        category: sk.category,
+        prevSellOutVal: sk.prevSellOutVal,
+        currSellOutVal: sk.currSellOutVal,
+        sellOutDrop: skOutDrop,
+        sellOutDropPct: skOutDropPct,
+        prevSellOutQty: sk.prevSellOutQty,
+        currSellOutQty: sk.currSellOutQty,
+        prevSellInVal: sk.prevSellInVal,
+        currSellInVal: sk.currSellInVal,
+        sellInDrop: skInDrop,
+        sellInDropPct: skInDropPct,
+        prevSellInQty: sk.prevSellInQty,
+        currSellInQty: sk.currSellInQty,
+        maxChannelDrop: Math.max(skOutDrop, skInDrop),
+        dominantDropChannel: skOutDrop >= skInDrop ? 'SELL OUT' : 'SELL IN',
+      });
+    });
+
+    if (sellOutDrop <= 0 && sellInDrop <= 0) return;
+
+    droppedSkus.sort((a, b) => b.maxChannelDrop - a.maxChannelDrop);
+
+    allStoreDrops.push({
+      storeName: stAcc.storeName,
+      region: primaryRegion,
+      salesName: primarySales,
+      baName: primaryBa,
+      prevSellOutVal: stAcc.prevSellOutVal,
+      currSellOutVal: stAcc.currSellOutVal,
+      sellOutDelta,
+      sellOutDrop,
+      sellOutDropPct,
+      prevSellOutQty: stAcc.prevSellOutQty,
+      currSellOutQty: stAcc.currSellOutQty,
+      sellOutDroppedSkuCount,
+      prevSellInVal: stAcc.prevSellInVal,
+      currSellInVal: stAcc.currSellInVal,
+      sellInDelta,
+      sellInDrop,
+      sellInDropPct,
+      prevSellInQty: stAcc.prevSellInQty,
+      currSellInQty: stAcc.currSellInQty,
+      sellInDroppedSkuCount,
+      maxChannelDrop: Math.max(sellOutDrop, sellInDrop),
+      dominantDropChannel: sellOutDrop >= sellInDrop ? 'SELL OUT' : 'SELL IN',
+      droppedSkus,
+    });
+  });
+
+  const sellOutDroppedStoresList = allStoreDrops
+    .filter((s) => s.sellOutDrop > 0)
+    .sort((a, b) => b.sellOutDrop - a.sellOutDrop);
+  const sellInDroppedStoresList = allStoreDrops
+    .filter((s) => s.sellInDrop > 0)
+    .sort((a, b) => b.sellInDrop - a.sellInDrop);
+  const combinedDroppedStoresList = [...allStoreDrops].sort(
+    (a, b) => b.maxChannelDrop - a.maxChannelDrop
+  );
+
+  let totalSellOutDropAmount = 0;
+  for (let i = 0; i < sellOutDroppedSkus.length; i++) {
+    totalSellOutDropAmount += sellOutDroppedSkus[i].sellOutDrop;
+  }
+
+  let totalSellInDropAmount = 0;
+  for (let i = 0; i < sellInDroppedSkus.length; i++) {
+    totalSellInDropAmount += sellInDroppedSkus[i].sellInDrop;
+  }
+
+  const result: ReviewSkuLensData = {
+    activeYear,
+    currentMonthKey,
+    previousMonthKey,
+    currentPeriodLabel,
+    previousPeriodLabel,
+    totalSourceRows: allRecords.length,
+    scopedRowsCount,
+    sellOutDroppedSkus,
+    sellInDroppedSkus,
+    combinedDroppedSkus,
+    sellOutDroppedStoresList,
+    sellInDroppedStoresList,
+    combinedDroppedStoresList,
+    totalSellOutDropAmount,
+    totalSellInDropAmount,
+    totalSellOutDroppedCount: sellOutDroppedSkus.length,
+    totalSellInDroppedCount: sellInDroppedSkus.length,
+    totalSellOutCurr,
+    totalSellOutPrev,
+    totalSellInCurr,
+    totalSellInPrev,
+    totalReviewedSkuCount: allItems.length,
+  };
+
+  reviewSkuLensLru.unshift({ allRecords, key, result });
+  if (reviewSkuLensLru.length > 4) {
+    reviewSkuLensLru.pop();
   }
   return result;
 }
