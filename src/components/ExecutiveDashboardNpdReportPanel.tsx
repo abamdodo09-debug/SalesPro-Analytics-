@@ -59,6 +59,36 @@ function calcAchievementPct(actual: number, target: number): number {
   return Math.round((actual / target) * 1000) / 10;
 }
 
+function calcNullableAchievementPct(
+  actualVal: number,
+  targetVal: number,
+  actualPcs: number,
+  targetPcs: number
+): number | null {
+  if (Number.isFinite(targetVal) && targetVal > 0) {
+    return Math.round((actualVal / targetVal) * 1000) / 10;
+  }
+  if (Number.isFinite(targetPcs) && targetPcs > 0) {
+    return Math.round((actualPcs / targetPcs) * 1000) / 10;
+  }
+  return null;
+}
+
+function formatPctBadge(pct: number | null): string {
+  if (pct === null || !Number.isFinite(pct)) return '—';
+  return `${pct.toFixed(1).replace('.', ',')}%`;
+}
+
+function ceilDailyTarget(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.ceil(Math.round(value * 1e6) / 1e6);
+}
+
+function formatDailyTargetPcs(pcs: number): string {
+  if (!Number.isFinite(pcs) || pcs <= 0) return '0';
+  return formatNumber(ceilDailyTarget(pcs));
+}
+
 const NumericEditField: React.FC<{
   label: string;
   value: number;
@@ -557,6 +587,34 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
   const sellOutValAchPct = calcAchievementPct(s.monthSellOutValue, s.targetSellOutValue);
   const sellOutPcsAchPct = calcAchievementPct(s.monthSellOutPcs, s.targetSellOutPcs);
 
+  // Target Harian otomatis: Target Bulanan ÷ 30 Hari (jika ada koma dibulatkan ke atas)
+  const dailyTargetInValRaw = s.targetSellInValue > 0 ? ceilDailyTarget(s.targetSellInValue / 30) : 0;
+  const dailyTargetInPcsRaw = s.targetSellInPcs > 0 ? ceilDailyTarget(s.targetSellInPcs / 30) : 0;
+  const dailyTargetOutValRaw = s.targetSellOutValue > 0 ? ceilDailyTarget(s.targetSellOutValue / 30) : 0;
+  const dailyTargetOutPcsRaw = s.targetSellOutPcs > 0 ? ceilDailyTarget(s.targetSellOutPcs / 30) : 0;
+
+  const dailyTargetInValDisplay = dailyTargetInValRaw;
+  const dailyTargetOutValDisplay = dailyTargetOutValRaw;
+
+  const recordedDaysCount = computedDaily.length;
+  const periodTargetInVal = dailyTargetInValRaw * recordedDaysCount;
+  const periodTargetInPcs = dailyTargetInPcsRaw * recordedDaysCount;
+  const periodTargetOutVal = dailyTargetOutValRaw * recordedDaysCount;
+  const periodTargetOutPcs = dailyTargetOutPcsRaw * recordedDaysCount;
+
+  const totalDailyAchInPct = calcNullableAchievementPct(
+    dailyTotals.sellInValue,
+    periodTargetInVal,
+    dailyTotals.sellInPcs,
+    periodTargetInPcs
+  );
+  const totalDailyAchOutPct = calcNullableAchievementPct(
+    dailyTotals.sellOutValue,
+    periodTargetOutVal,
+    dailyTotals.sellOutPcs,
+    periodTargetOutPcs
+  );
+
   // Active channel derived values for unified form
   const isSellIn = formChannel === 'sell_in';
   const activeUnitPrice = isSellIn ? sellInUnitPrice : sellOutUnitPrice;
@@ -685,7 +743,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
             </div>
           )}
           <p className="text-xs text-slate-400 mt-0.5">
-            Report Dayli NPD · Input Nominal Value, Pcs Otomatis Terhitung &amp; Rincian Growth Harian / Mingguan
+            Report Daily NPD · Input Nominal Value, Pcs Otomatis Terhitung &amp; Rincian Growth Harian / Mingguan
           </p>
         </div>
 
@@ -1602,7 +1660,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* TABEL RINCIAN HARIAN (EDITABLE + GROWTH HARIAN & GROWTH MINGGUAN + TOTAL VALUE & PCS DI BAWAH) */}
+      {/* TABEL RINCIAN HARIAN (EDITABLE + TARGET HARIAN ÷ 30 + ACHIEVEMENT % + GROWTH HARIAN & MINGGUAN + TOTAL VALUE & PCS DI BAWAH) */}
       <div className="bg-[#121926] border border-[#1F293B] rounded-xl p-3.5 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#1E293B]">
           <div>
@@ -1610,8 +1668,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
               Rincian Harian — Growth Harian &amp; Growth Mingguan (Bisa Diedit)
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
-              {formatNumber(computedDaily.length)} hari tercatat · Isi Value otomatis hitung Pcs (÷ Rp{' '}
-              {formatNumber(sellInUnitPrice)} In / Rp {formatNumber(sellOutUnitPrice)} Out)
+              {formatNumber(computedDaily.length)} hari tercatat · Target Harian otomatis = Target Bulanan ÷ 30 hari (bulat ke atas)
             </p>
           </div>
 
@@ -1633,6 +1690,47 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
             <Plus className="w-3.5 h-3.5" />
             <span>Tambah Baris Harian</span>
           </button>
+        </div>
+
+        {/* Info Strip Target Harian Otomatis (Target Bulanan ÷ 30 Hari) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 font-mono tabular-nums">
+          <div className="bg-[#0D131F] border border-[#243147] rounded-lg px-3 py-2 flex items-center justify-between gap-3">
+            <div className="font-sans">
+              <div className="text-[10.5px] font-extrabold uppercase text-[#FF6B00]">
+                Target Harian Sell In (÷ 30 Hari)
+              </div>
+              <div className="text-[10.5px] text-slate-400">
+                Dari Target Bulanan {formatCompactIdr(s.targetSellInValue)} ({formatNumber(s.targetSellInPcs)} pcs)
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs font-black text-amber-300">
+                {dailyTargetInValDisplay > 0 ? formatRupiah(dailyTargetInValDisplay) : '—'}
+              </div>
+              <div className="text-[10.5px] text-slate-300">
+                {dailyTargetInPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetInPcsRaw)} pcs / hari` : 'Target 0'}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#0D131F] border border-[#243147] rounded-lg px-3 py-2 flex items-center justify-between gap-3">
+            <div className="font-sans">
+              <div className="text-[10.5px] font-extrabold uppercase text-[#00D2FF]">
+                Target Harian Sell Out (÷ 30 Hari)
+              </div>
+              <div className="text-[10.5px] text-slate-400">
+                Dari Target Bulanan {formatCompactIdr(s.targetSellOutValue)} ({formatNumber(s.targetSellOutPcs)} pcs)
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs font-black text-cyan-300">
+                {dailyTargetOutValDisplay > 0 ? formatRupiah(dailyTargetOutValDisplay) : '—'}
+              </div>
+              <div className="text-[10.5px] text-slate-300">
+                {dailyTargetOutPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetOutPcsRaw)} pcs / hari` : 'Target 0'}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Inline Add New Daily Row Form (Auto-Pcs Enabled) */}
@@ -1789,8 +1887,14 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   <tr className="text-[10.5px] uppercase text-slate-400 border-b border-[#1E293B]">
                     <th className="py-2.5 pr-2 text-center w-8">No</th>
                     <th className="py-2.5 pr-3 whitespace-nowrap">Tanggal · Minggu</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap text-amber-200">
+                      Target Harian In
+                    </th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap text-[#FF6B00]">
                       Sell In (Rp / Pcs)
+                    </th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap text-amber-300">
+                      Achv In
                     </th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">
                       Growth Harian In
@@ -1798,8 +1902,14 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">
                       Growth Mingguan In
                     </th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap text-cyan-200">
+                      Target Harian Out
+                    </th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap text-[#00D2FF]">
                       Sell Out (Rp / Pcs)
+                    </th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap text-cyan-300">
+                      Achv Out
                     </th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">
                       Growth Harian Out
@@ -1814,8 +1924,33 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                 <tbody className="divide-y divide-[#1A2334] font-mono tabular-nums">
                   {[...computedDaily].reverse().map((row, idx) => {
                     const isEditing = editingRowId === row.id && rowDraft !== null;
+                    const rowAchIn = calcNullableAchievementPct(
+                      row.sellInValue,
+                      dailyTargetInValRaw,
+                      row.sellInPcs,
+                      dailyTargetInPcsRaw
+                    );
+                    const rowAchOut = calcNullableAchievementPct(
+                      row.sellOutValue,
+                      dailyTargetOutValRaw,
+                      row.sellOutPcs,
+                      dailyTargetOutPcsRaw
+                    );
 
                     if (isEditing && rowDraft) {
+                      const draftAchIn = calcNullableAchievementPct(
+                        rowDraft.sellInValue,
+                        dailyTargetInValRaw,
+                        rowDraft.sellInPcs,
+                        dailyTargetInPcsRaw
+                      );
+                      const draftAchOut = calcNullableAchievementPct(
+                        rowDraft.sellOutValue,
+                        dailyTargetOutValRaw,
+                        rowDraft.sellOutPcs,
+                        dailyTargetOutPcsRaw
+                      );
+
                       return (
                         <tr key={row.id} className="bg-[#162033]">
                           <td className="py-2 pr-2 text-center text-slate-400">{idx + 1}</td>
@@ -1828,6 +1963,12 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                               }
                               className="bg-[#0D131F] border border-[#334563] rounded px-2 py-1 text-xs text-white outline-none"
                             />
+                          </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-300">
+                            <div>{dailyTargetInValDisplay > 0 ? formatRupiah(dailyTargetInValDisplay) : '—'}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {dailyTargetInPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetInPcsRaw)} pcs` : ''}
+                            </div>
                           </td>
                           <td className="py-2 px-2 text-right">
                             <div className="flex flex-col gap-1 items-end">
@@ -1869,8 +2010,27 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                               />
                             </div>
                           </td>
+                          <td
+                            className={`py-2 px-2 text-right font-bold whitespace-nowrap ${
+                              draftAchIn === null
+                                ? 'text-slate-500'
+                                : draftAchIn >= 100
+                                ? 'text-emerald-400'
+                                : draftAchIn >= 75
+                                ? 'text-amber-300'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {formatPctBadge(draftAchIn)}
+                          </td>
                           <td colSpan={2} className="py-2 px-2 text-center font-sans text-slate-400">
                             Auto-hitung saat simpan
+                          </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-300">
+                            <div>{dailyTargetOutValDisplay > 0 ? formatRupiah(dailyTargetOutValDisplay) : '—'}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {dailyTargetOutPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetOutPcsRaw)} pcs` : ''}
+                            </div>
                           </td>
                           <td className="py-2 px-2 text-right">
                             <div className="flex flex-col gap-1 items-end">
@@ -1911,6 +2071,19 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                                 className="w-20 bg-[#0D131F] border border-[#334563] rounded px-2 py-0.5 text-right text-[11px] text-cyan-200 outline-none"
                               />
                             </div>
+                          </td>
+                          <td
+                            className={`py-2 px-2 text-right font-bold whitespace-nowrap ${
+                              draftAchOut === null
+                                ? 'text-slate-500'
+                                : draftAchOut >= 100
+                                ? 'text-emerald-400'
+                                : draftAchOut >= 75
+                                ? 'text-amber-300'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {formatPctBadge(draftAchOut)}
                           </td>
                           <td colSpan={2} className="py-2 px-2 text-center font-sans text-slate-400">
                             Auto-hitung saat simpan
@@ -1964,12 +2137,33 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                           </div>
                         </td>
                         <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                          <div className="text-slate-200 font-semibold">
+                            {dailyTargetInValDisplay > 0 ? formatRupiah(dailyTargetInValDisplay) : '—'}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400">
+                            {dailyTargetInPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetInPcsRaw)} pcs` : '—'}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-right whitespace-nowrap">
                           <div className="font-bold text-amber-300">
                             {formatRupiah(row.sellInValue)}
                           </div>
                           <div className="text-[10.5px] text-slate-400">
                             {formatNumber(row.sellInPcs)} pcs
                           </div>
+                        </td>
+                        <td
+                          className={`py-2.5 px-2 text-right font-extrabold whitespace-nowrap ${
+                            rowAchIn === null
+                              ? 'text-slate-500'
+                              : rowAchIn >= 100
+                              ? 'text-emerald-400'
+                              : rowAchIn >= 75
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {formatPctBadge(rowAchIn)}
                         </td>
                         <td
                           className={`py-2.5 px-2 text-right font-bold whitespace-nowrap ${
@@ -1994,12 +2188,33 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                           {formatGrowthBadge(row.sellInWeeklyGrowthPct)}
                         </td>
                         <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                          <div className="text-slate-200 font-semibold">
+                            {dailyTargetOutValDisplay > 0 ? formatRupiah(dailyTargetOutValDisplay) : '—'}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400">
+                            {dailyTargetOutPcsRaw > 0 ? `${formatDailyTargetPcs(dailyTargetOutPcsRaw)} pcs` : '—'}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-right whitespace-nowrap">
                           <div className="font-bold text-cyan-300">
                             {formatRupiah(row.sellOutValue)}
                           </div>
                           <div className="text-[10.5px] text-slate-400">
                             {formatNumber(row.sellOutPcs)} pcs
                           </div>
+                        </td>
+                        <td
+                          className={`py-2.5 px-2 text-right font-extrabold whitespace-nowrap ${
+                            rowAchOut === null
+                              ? 'text-slate-500'
+                              : rowAchOut >= 100
+                              ? 'text-emerald-400'
+                              : rowAchOut >= 75
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {formatPctBadge(rowAchOut)}
                         </td>
                         <td
                           className={`py-2.5 px-2 text-right font-bold whitespace-nowrap ${
@@ -2059,6 +2274,14 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                       TOTAL ({formatNumber(computedDaily.length)} Hari)
                     </td>
                     <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                      <div className="font-bold text-slate-200">
+                        {periodTargetInVal > 0 ? formatRupiah(Math.round(periodTargetInVal)) : '—'}
+                      </div>
+                      <div className="text-[10.5px] text-slate-400">
+                        {periodTargetInPcs > 0 ? `${formatDailyTargetPcs(periodTargetInPcs)} pcs` : '—'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2 text-right whitespace-nowrap">
                       <div className="font-black text-[#FF6B00]">
                         {formatRupiah(dailyTotals.sellInValue)}
                       </div>
@@ -2066,8 +2289,29 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                         {formatNumber(dailyTotals.sellInPcs)} pcs
                       </div>
                     </td>
+                    <td
+                      className={`py-2.5 px-2 text-right font-black whitespace-nowrap ${
+                        totalDailyAchInPct === null
+                          ? 'text-slate-500'
+                          : totalDailyAchInPct >= 100
+                          ? 'text-emerald-400'
+                          : totalDailyAchInPct >= 75
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {formatPctBadge(totalDailyAchInPct)}
+                    </td>
                     <td colSpan={2} className="py-2.5 px-2 text-right font-sans text-[10.5px] text-slate-400">
-                      Total Sell In Tercatat
+                      Total Sell In ({formatNumber(computedDaily.length)}h)
+                    </td>
+                    <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                      <div className="font-bold text-slate-200">
+                        {periodTargetOutVal > 0 ? formatRupiah(Math.round(periodTargetOutVal)) : '—'}
+                      </div>
+                      <div className="text-[10.5px] text-slate-400">
+                        {periodTargetOutPcs > 0 ? `${formatDailyTargetPcs(periodTargetOutPcs)} pcs` : '—'}
+                      </div>
                     </td>
                     <td className="py-2.5 px-2 text-right whitespace-nowrap">
                       <div className="font-black text-[#00D2FF]">
@@ -2077,15 +2321,28 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                         {formatNumber(dailyTotals.sellOutPcs)} pcs
                       </div>
                     </td>
+                    <td
+                      className={`py-2.5 px-2 text-right font-black whitespace-nowrap ${
+                        totalDailyAchOutPct === null
+                          ? 'text-slate-500'
+                          : totalDailyAchOutPct >= 100
+                          ? 'text-emerald-400'
+                          : totalDailyAchOutPct >= 75
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {formatPctBadge(totalDailyAchOutPct)}
+                    </td>
                     <td colSpan={4} className="py-2.5 px-2 text-right font-sans text-[10.5px] text-slate-400">
-                      Total Sell Out Tercatat
+                      Total Sell Out ({formatNumber(computedDaily.length)}h)
                     </td>
                   </tr>
                 </tfoot>
               </table>
             </div>
 
-            {/* Bottom Summary Cards Total Value & Pcs Rincian Harian */}
+            {/* Bottom Summary Cards Total Value & Pcs Rincian Harian + Target Harian & Achv */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#1E293B] font-mono tabular-nums">
               <div className="bg-[#0D131F] border border-[#FF6B00]/30 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <div className="font-sans">
@@ -2093,7 +2350,8 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                     Total Sell In (Rincian Harian)
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Akumulasi {formatNumber(computedDaily.length)} hari tercatat
+                    {formatNumber(computedDaily.length)} hari · Target/hari{' '}
+                    {dailyTargetInValDisplay > 0 ? formatCompactIdr(dailyTargetInValDisplay) : '—'}
                   </div>
                 </div>
                 <div className="text-right">
@@ -2102,6 +2360,19 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   </div>
                   <div className="text-xs font-bold text-white">
                     {formatNumber(dailyTotals.sellInPcs)} pcs
+                    {totalDailyAchInPct !== null && (
+                      <span
+                        className={`ml-1.5 ${
+                          totalDailyAchInPct >= 100
+                            ? 'text-emerald-400'
+                            : totalDailyAchInPct >= 75
+                            ? 'text-amber-300'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        · Achv {formatPctBadge(totalDailyAchInPct)}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2112,7 +2383,8 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                     Total Sell Out (Rincian Harian)
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Akumulasi {formatNumber(computedDaily.length)} hari tercatat
+                    {formatNumber(computedDaily.length)} hari · Target/hari{' '}
+                    {dailyTargetOutValDisplay > 0 ? formatCompactIdr(dailyTargetOutValDisplay) : '—'}
                   </div>
                 </div>
                 <div className="text-right">
@@ -2121,6 +2393,19 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   </div>
                   <div className="text-xs font-bold text-white">
                     {formatNumber(dailyTotals.sellOutPcs)} pcs
+                    {totalDailyAchOutPct !== null && (
+                      <span
+                        className={`ml-1.5 ${
+                          totalDailyAchOutPct >= 100
+                            ? 'text-emerald-400'
+                            : totalDailyAchOutPct >= 75
+                            ? 'text-amber-300'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        · Achv {formatPctBadge(totalDailyAchOutPct)}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

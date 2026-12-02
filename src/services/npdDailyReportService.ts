@@ -186,7 +186,7 @@ export function saveNpdDailyReportState(state: NpdDailyReportState): void {
     localStorage.setItem(NPD_DAILY_REPORT_STORAGE_KEY, JSON.stringify(state));
     window.dispatchEvent(new Event(NPD_DAILY_REPORT_UPDATED_EVENT));
   } catch (err) {
-    console.warn('Gagal menyimpan Report dayli NPD ke localStorage', err);
+    console.warn('Gagal menyimpan Report Daily NPD ke localStorage', err);
   }
 }
 

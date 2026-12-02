@@ -5630,7 +5630,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
       { id: 'kpi_sales', label: 'KPI Sales', icon: <Award className="w-3.5 h-3.5" /> },
       { id: 'kpi_trainer', label: 'KPI Trainer', icon: <GraduationCap className="w-3.5 h-3.5" /> },
       { id: 'achieve_quartal', label: 'Achieve Quartal', icon: <Crown className="w-3.5 h-3.5" /> },
-      { id: 'report_daily_npd', label: 'Report dayli NPD', icon: <ClipboardList className="w-3.5 h-3.5" /> },
+      { id: 'report_daily_npd', label: 'Report Daily NPD', icon: <ClipboardList className="w-3.5 h-3.5" /> },
     ],
     []
   );
