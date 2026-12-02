@@ -3,12 +3,26 @@ export interface CaptureElementOptions {
   filename: string;
   backgroundColor?: string;
   scale?: number;
+  copyToClipboard?: boolean;
+}
+
+export interface CaptureElementResult {
+  blob: Blob;
+  width: number;
+  height: number;
+  scale: number;
+  copiedToClipboard: boolean;
 }
 
 const UNSUPPORTED_COLOR_FN_RE = /oklch|oklab|color-mix|\blab\(|\blch\(/i;
 const STANDALONE_COLOR_FN_RE = /(?:oklch|oklab|lab|lch)\([^()]*\)/gi;
 const GRADIENT_SPACE_RE =
   /\s+in\s+(?:oklab|oklch|srgb|hsl|lab|lch)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?/gi;
+
+// Ultra-HD rasterization limits (safe across modern Chrome/Edge/Firefox, with auto-retry fallback for mobile/Safari)
+const DEFAULT_UHD_SCALE = 4;
+const MAX_CANVAS_SIDE = 16000;
+const MAX_CANVAS_AREA = 220_000_000;
 
 function isInsideHiddenCaptureBranch(el: Element, root: Element): boolean {
   let curr: Element | null = el;
@@ -24,34 +38,105 @@ function isInsideHiddenCaptureBranch(el: Element, root: Element): boolean {
   return false;
 }
 
+function canvasToLosslessPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise<Blob>((resolve, reject) => {
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+      reject(new Error('Canvas kosong (ukuran 0x0).'));
+      return;
+    }
+    canvas.toBlob(
+      (blob) => {
+        if (blob && blob.size > 0) {
+          resolve(blob);
+          return;
+        }
+        try {
+          const dataUrl = canvas.toDataURL('image/png');
+          const parts = dataUrl.split(',');
+          const bstr = atob(parts[1] || '');
+          const u8 = new Uint8Array(bstr.length);
+          for (let i = 0; i < bstr.length; i++) {
+            u8[i] = bstr.charCodeAt(i);
+          }
+          const fallbackBlob = new Blob([u8], { type: 'image/png' });
+          if (fallbackBlob.size > 0) {
+            resolve(fallbackBlob);
+          } else {
+            reject(new Error('Gagal menghasilkan PNG blob.'));
+          }
+        } catch (err) {
+          reject(err);
+        }
+      },
+      'image/png',
+      1.0
+    );
+  });
+}
+
+function triggerPngDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.style.display = 'none';
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 /**
- * High-clarity DOM-to-PNG capture helper for the currently visible Dashboard view.
- * - Dynamically imports html2canvas only when triggered (zero startup overhead).
- * - Waits for web fonts and renders at crisp HiDPI scale (2.5x–3x, safely capped for huge tables).
- * - Prevents overlapping text ("tertimpa") and half-cut / truncated words ("separuh kata"):
- *   - Expands wide tables & desktop layout width up to 1920px.
- *   - Removes sticky positioning so headers/footers never float over table rows.
- *   - Unwraps CSS `truncate` / `line-clamp` / `text-overflow: ellipsis` on text labels.
- *   - Replaces live <input>/<select>/<textarea> with properly padded static text blocks.
- *   - Resolves Tailwind v4 oklch/oklab/color-mix colors cleanly.
+ * High-clarity Ultra-HD (up to 4x Retina / 6K+) DOM-to-PNG capture helper.
+ * - Waits for web fonts & full <img> decoding before rasterizing.
+ * - Automatically steps down scale only if browser canvas limits are exceeded.
+ * - Prevents overlapping text, truncated words, and sticky header collisions.
+ * - Supports lossless PNG clipboard copy & download so shared/copied images never break.
  */
-export async function captureElementToPng({
+export async function renderElementToUhdPngBlob({
   element,
-  filename,
   backgroundColor = '#0A0E17',
   scale,
-}: CaptureElementOptions): Promise<void> {
+}: Omit<CaptureElementOptions, 'filename' | 'copyToClipboard'>): Promise<{
+  blob: Blob;
+  width: number;
+  height: number;
+  scale: number;
+}> {
   // Yield one frame so any loading state renders immediately at 0ms
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
   });
 
-  // Ensure web fonts (Plus Jakarta Sans & JetBrains Mono) are ready before rasterizing
+  // Ensure web fonts (Plus Jakarta Sans & JetBrains Mono) are fully loaded
   if (typeof document !== 'undefined' && 'fonts' in document) {
     await Promise.race([
       document.fonts.ready.then(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 600)),
+      new Promise<void>((resolve) => setTimeout(resolve, 900)),
     ]).catch(() => undefined);
+  }
+
+  // Ensure all visible <img> assets (e.g. HD product photos) are fully decoded before capture
+  const visibleImgs = Array.from(element.querySelectorAll<HTMLImageElement>('img')).filter(
+    (img) => !isInsideHiddenCaptureBranch(img, element)
+  );
+  if (visibleImgs.length > 0) {
+    await Promise.race([
+      Promise.all(
+        visibleImgs.map(async (img) => {
+          if (!img.complete) {
+            await new Promise<void>((res) => {
+              img.addEventListener('load', () => res(), { once: true });
+              img.addEventListener('error', () => res(), { once: true });
+            });
+          }
+          if (typeof img.decode === 'function') {
+            await img.decode().catch(() => undefined);
+          }
+        })
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+    ]);
   }
 
   const { default: html2canvas } = await import('html2canvas');
@@ -91,7 +176,7 @@ export async function captureElementToPng({
     return out;
   };
 
-  // html2canvas parses ownerDocument.documentElement & ownerDocument.body backgroundColor BEFORE onclone!
+  // html2canvas parses ownerDocument.documentElement & ownerDocument.body backgroundColor BEFORE onclone
   const docEl = document.documentElement;
   const bodyEl = document.body;
   const prevDocBg = docEl.style.backgroundColor;
@@ -166,7 +251,6 @@ export async function captureElementToPng({
     ) {
       estimatedExpandedHeight += box.scrollHeight - box.clientHeight;
     }
-    // Mark scrollable or vertically clipped text boxes so onclone expands them safely
     if (
       box.scrollHeight > box.clientHeight + 2 &&
       (box.textContent?.trim().length || 0) > 0 &&
@@ -207,22 +291,38 @@ export async function captureElementToPng({
   const markerAttr = 'data-capture-root';
   element.setAttribute(markerAttr, '1');
 
-  // Force crisp desktop layout width (1400px minimum, expanding cleanly up to 1920px for wide tables)
-  const baseWidth = Math.max(1400, element.scrollWidth, element.clientWidth);
+  // Force crisp wide desktop layout width (1440px minimum, expanding up to 1920px for wide tables)
+  const baseWidth = Math.max(1440, element.scrollWidth, element.clientWidth);
   const captureWidth = Math.min(1920, Math.max(baseWidth, maxInnerScrollWidth + 64));
 
-  // Adaptive Retina / HiDPI scale (2.5x–3x for crisp typography, safely bounded by browser canvas limits)
-  const dprBoost = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) * 1.5 : 2.5;
-  const desiredScale = scale ?? Math.max(2.5, Math.min(3, dprBoost));
-  const maxSafeDimScale = 14000 / Math.max(1, estimatedExpandedHeight + 400, captureWidth);
+  // Target Ultra-HD 4x Retina scale (produces 5760px–7680px wide lossless PNG), safely bounded
+  const dprBoost = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) * 2 : DEFAULT_UHD_SCALE;
+  const desiredScale = scale ?? Math.max(DEFAULT_UHD_SCALE, Math.min(4.5, dprBoost));
+  const maxSafeDimScale =
+    MAX_CANVAS_SIDE / Math.max(1, estimatedExpandedHeight + 480, captureWidth);
   const maxSafeAreaScale = Math.sqrt(
-    110_000_000 / Math.max(1, captureWidth * (estimatedExpandedHeight + 400))
+    MAX_CANVAS_AREA / Math.max(1, captureWidth * (estimatedExpandedHeight + 480))
   );
-  const effectiveScale = Math.max(1.5, Math.min(desiredScale, maxSafeDimScale, maxSafeAreaScale));
+  const topScale = Math.max(
+    1.75,
+    Math.min(desiredScale, maxSafeDimScale, maxSafeAreaScale)
+  );
 
-  try {
-    const canvas = await html2canvas(element, {
-      scale: effectiveScale,
+  const scaleCandidates = Array.from(
+    new Set(
+      [
+        Number(topScale.toFixed(2)),
+        Number(Math.min(topScale, 3.25).toFixed(2)),
+        2.5,
+        2.0,
+        1.5,
+      ].filter((s) => s >= 1.5 && s <= topScale + 0.01)
+    )
+  ).sort((a, b) => b - a);
+
+  const runHtml2CanvasAtScale = (renderScale: number) =>
+    html2canvas(element, {
+      scale: renderScale,
       useCORS: true,
       allowTaint: false,
       backgroundColor,
@@ -244,15 +344,19 @@ export async function captureElementToPng({
         const clonedRoot = clonedDoc.querySelector<HTMLElement>(`[${markerAttr}="1"]`);
         if (!clonedRoot) return;
 
-        // Frame clonedRoot cleanly at desktop captureWidth with balanced breathing room
+        // Frame clonedRoot cleanly at desktop captureWidth with crisp typography hints
         clonedRoot.style.width = `${captureWidth}px`;
         clonedRoot.style.minWidth = `${captureWidth}px`;
         clonedRoot.style.maxWidth = `${captureWidth}px`;
-        clonedRoot.style.padding = '22px';
+        clonedRoot.style.padding = '24px';
         clonedRoot.style.backgroundColor = backgroundColor;
         clonedRoot.style.boxSizing = 'border-box';
         clonedRoot.style.justifyContent = 'flex-start';
         clonedRoot.style.height = 'auto';
+        clonedRoot.style.textRendering = 'geometricPrecision';
+        (
+          clonedRoot.style as CSSStyleDeclaration & { webkitFontSmoothing?: string }
+        ).webkitFontSmoothing = 'antialiased';
 
         const win = clonedDoc.defaultView || window;
         const targets: Element[] = [
@@ -267,7 +371,6 @@ export async function captureElementToPng({
           if (!el || !('style' in el)) continue;
           const cs = win.getComputedStyle(el);
 
-          // Disable animations/transitions and backdrop blur that wash out crisp text
           el.style.transition = 'none';
           el.style.animation = 'none';
           if ('backdropFilter' in el.style) {
@@ -280,7 +383,6 @@ export async function captureElementToPng({
           const txtCol = normalizeColor(cs.color);
           if (txtCol) el.style.color = txtCol;
 
-          // Ensure gradient-clipped headings stay visible & crisp instead of transparent
           const webkitFill = (cs as CSSStyleDeclaration & { webkitTextFillColor?: string })
             .webkitTextFillColor;
           if (
@@ -352,7 +454,6 @@ export async function captureElementToPng({
               : sanitizedBg;
           }
 
-          // Convert sticky table headers/footers to static so expanded tables never overlap rows
           if (cs.position === 'sticky') {
             el.style.position = 'static';
             el.style.top = 'auto';
@@ -360,7 +461,6 @@ export async function captureElementToPng({
             el.style.zIndex = 'auto';
           }
 
-          // Expand internal scroll boxes on the cloned DOM so truncated lists show completely
           if (
             (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
             cs.maxHeight &&
@@ -373,7 +473,6 @@ export async function captureElementToPng({
             el.style.overflowX = 'visible';
           }
 
-          // Prevent half-cut ("separuh kata") text caused by CSS truncate / ellipsis / line-clamp
           const hasText = (el.textContent?.trim().length || 0) > 0;
           const isTruncatedClass =
             el instanceof HTMLElement &&
@@ -395,14 +494,12 @@ export async function captureElementToPng({
             }
           }
 
-          // Ensure vertically clipped or tight text containers expand cleanly instead of cutting off lines
           if (el instanceof HTMLElement && el.getAttribute('data-cap-expand-v') === '1') {
             el.style.maxHeight = 'none';
             el.style.height = 'auto';
             el.style.overflowY = 'visible';
           }
 
-          // Never let cards/rows clip wrapped text at rounded borders (keep progress tracks intact)
           const approxH = parseFloat(cs.height) || 0;
           if (
             el instanceof HTMLElement &&
@@ -418,7 +515,6 @@ export async function captureElementToPng({
             }
           }
 
-          // Ensure comfortable line-height on small text so ascenders/descenders never touch or clip
           const fontSizePx = parseFloat(cs.fontSize) || 12;
           if (hasText && fontSizePx <= 12 && el.tagName !== 'svg') {
             const lh = parseFloat(cs.lineHeight);
@@ -428,7 +524,10 @@ export async function captureElementToPng({
           }
         }
 
-        // Prevent table column collisions & half-cut headers: allow multi-word headers & text cells to wrap
+        clonedRoot.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+          img.style.imageRendering = 'auto';
+        });
+
         clonedRoot.querySelectorAll<HTMLTableElement>('table').forEach((table) => {
           table.style.width = '100%';
           table.style.tableLayout = 'auto';
@@ -456,7 +555,6 @@ export async function captureElementToPng({
           }
         });
 
-        // Ensure bar charts with fixed height classes don't clip or overlap wrapped labels
         clonedRoot
           .querySelectorAll<HTMLElement>(
             '[class*="h-52"], [class*="h-48"], [class*="h-44"], [class*="h-40"]'
@@ -470,7 +568,6 @@ export async function captureElementToPng({
             }
           });
 
-        // Apply explicit pixel dimensions to cloned SVGs so charts & icons rasterize sharply
         clonedRoot.querySelectorAll<SVGElement>('svg[data-cap-w][data-cap-h]').forEach((svg) => {
           const w = svg.getAttribute('data-cap-w');
           const h = svg.getAttribute('data-cap-h');
@@ -478,9 +575,9 @@ export async function captureElementToPng({
             svg.setAttribute('width', w);
             svg.setAttribute('height', h);
           }
+          svg.setAttribute('shape-rendering', 'geometricPrecision');
         });
 
-        // Restore live canvas snapshots if any canvas charts were present
         liveCanvasSnapshots.forEach(({ id, dataUrl }) => {
           const clonedCv = clonedRoot.querySelector<HTMLCanvasElement>(
             `canvas[data-cap-canvas="${id}"]`
@@ -495,7 +592,6 @@ export async function captureElementToPng({
           }
         });
 
-        // Replace live <input>, <select>, <textarea> with clean block/inline-block text so values never clip or overlap
         clonedRoot.querySelectorAll<HTMLElement>('[data-cap-val]').forEach((ctrl) => {
           const val = ctrl.getAttribute('data-cap-val') || '';
           const isPlaceholder = ctrl.getAttribute('data-cap-placeholder') === '1';
@@ -503,7 +599,6 @@ export async function captureElementToPng({
           const replacement = clonedDoc.createElement('span');
           replacement.textContent = val || '—';
 
-          // Strip narrow width & truncate utilities so full input text is always readable
           const safeClasses = (ctrl.getAttribute('class') || '')
             .split(/\s+/)
             .filter(
@@ -546,39 +641,25 @@ export async function captureElementToPng({
       },
     });
 
-    await new Promise<void>((resolve, reject) => {
-      const triggerDownload = (href: string, revokeAfter: boolean) => {
-        const link = document.createElement('a');
-        link.style.display = 'none';
-        link.href = href;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        if (revokeAfter) {
-          setTimeout(() => URL.revokeObjectURL(href), 2000);
+  try {
+    let lastError: unknown = null;
+    for (const candidateScale of scaleCandidates) {
+      try {
+        const canvas = await runHtml2CanvasAtScale(candidateScale);
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          const blob = await canvasToLosslessPngBlob(canvas);
+          return {
+            blob,
+            width: canvas.width,
+            height: canvas.height,
+            scale: candidateScale,
+          };
         }
-      };
-
-      canvas.toBlob(
-        (blob) => {
-          try {
-            if (blob) {
-              const url = URL.createObjectURL(blob);
-              triggerDownload(url, true);
-            } else {
-              const dataUrl = canvas.toDataURL('image/png');
-              triggerDownload(dataUrl, false);
-            }
-            resolve();
-          } catch (err) {
-            reject(err);
-          }
-        },
-        'image/png',
-        1.0
-      );
-    });
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Gagal merender screenshot Ultra-HD.');
   } finally {
     docEl.style.backgroundColor = prevDocBg;
     bodyEl.style.backgroundColor = prevBodyBg;
@@ -594,4 +675,91 @@ export async function captureElementToPng({
       svg.removeAttribute('data-cap-h');
     });
   }
+}
+
+async function tryWriteClipboardPngSyncFirst(
+  blobPromise: Promise<{ blob: Blob; width: number; height: number; scale: number }>
+): Promise<boolean> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.write !== 'function' ||
+    typeof ClipboardItem === 'undefined'
+  ) {
+    return false;
+  }
+
+  // Attempt 1: Pass Promise<Blob> synchronously inside click gesture (best Chrome/Safari support)
+  try {
+    const item = new ClipboardItem({
+      'image/png': blobPromise.then((res) => res.blob),
+    });
+    await navigator.clipboard.write([item]);
+    return true;
+  } catch {
+    // Fallback to writing resolved Blob directly
+    try {
+      const resolved = await blobPromise;
+      const item = new ClipboardItem({ 'image/png': resolved.blob });
+      await navigator.clipboard.write([item]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function captureElementToPng({
+  element,
+  filename,
+  backgroundColor = '#0A0E17',
+  scale,
+  copyToClipboard = true,
+}: CaptureElementOptions): Promise<CaptureElementResult> {
+  const renderPromise = renderElementToUhdPngBlob({
+    element,
+    backgroundColor,
+    scale,
+  });
+
+  const clipboardPromise = copyToClipboard
+    ? tryWriteClipboardPngSyncFirst(renderPromise)
+    : Promise.resolve(false);
+
+  const rendered = await renderPromise;
+  triggerPngDownload(rendered.blob, filename);
+  const copiedToClipboard = await clipboardPromise;
+
+  return {
+    ...rendered,
+    copiedToClipboard,
+  };
+}
+
+export async function copyElementToClipboardPng({
+  element,
+  filename,
+  backgroundColor = '#0A0E17',
+  scale,
+}: Omit<CaptureElementOptions, 'copyToClipboard'>): Promise<CaptureElementResult> {
+  const renderPromise = renderElementToUhdPngBlob({
+    element,
+    backgroundColor,
+    scale,
+  });
+
+  // Start clipboard write synchronously during click event to keep browser user activation
+  const clipboardPromise = tryWriteClipboardPngSyncFirst(renderPromise);
+  const rendered = await renderPromise;
+  const copiedToClipboard = await clipboardPromise;
+
+  // Fallback if browser/iframe blocks clipboard write: save lossless PNG automatically so quality is never lost
+  if (!copiedToClipboard) {
+    triggerPngDownload(rendered.blob, filename);
+  }
+
+  return {
+    ...rendered,
+    copiedToClipboard,
+  };
 }

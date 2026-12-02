@@ -58,7 +58,7 @@ import {
   aggregateTimeframe,
   MONTH_ORDER,
 } from '../utils/analytics';
-import { captureElementToPng } from '../utils/screenCapture';
+import { captureElementToPng, copyElementToClipboardPng } from '../utils/screenCapture';
 import { TimeframeTrendChart } from './TimeframeTrendChart';
 import { SearchableStoreFilter } from './SearchableStoreFilter';
 import {
@@ -105,6 +105,7 @@ import {
   Check,
   Crown,
   ClipboardList,
+  Copy,
 } from 'lucide-react';
 
 interface ExecutiveSalesDashboardViewProps {
@@ -5130,6 +5131,8 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
 
   const mainPanelRef = useRef<HTMLDivElement | null>(null);
   const [screenshotStatus, setScreenshotStatus] = useState<'idle' | 'capturing' | 'done' | 'error'>('idle');
+  const [screenshotCopied, setScreenshotCopied] = useState<boolean>(false);
+  const [copyHdStatus, setCopyHdStatus] = useState<'idle' | 'copying' | 'copied' | 'downloaded' | 'error'>('idle');
 
   const handleSelectLens = useCallback((lens: SidebarLens) => {
     setUiLens(lens);
@@ -5635,28 +5638,56 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     []
   );
 
-  const handleScreenshot = useCallback(async () => {
-    if (!mainPanelRef.current || screenshotStatus === 'capturing') return;
-    setScreenshotStatus('capturing');
+  const buildCaptureFilename = useCallback(() => {
     const activeLabel =
       sidebarItems.find((s) => s.id === activeLens)?.label || 'Dashboard';
     const safeMenu = activeLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
     const safeMonth = (filters.BULAN || 'ALL').replace(/[^a-zA-Z0-9_-]+/g, '_');
     const stamp = new Date().toISOString().slice(0, 10);
+    return `Screenshoot_HD_${safeMenu}_${safeMonth}_${snap.selectedYear}_${stamp}.png`;
+  }, [activeLens, filters.BULAN, sidebarItems, snap.selectedYear]);
+
+  const handleScreenshot = useCallback(async () => {
+    if (!mainPanelRef.current || screenshotStatus === 'capturing' || copyHdStatus === 'copying') return;
+    setScreenshotStatus('capturing');
+    setScreenshotCopied(false);
     try {
-      await captureElementToPng({
+      const res = await captureElementToPng({
         element: mainPanelRef.current,
-        filename: `Screenshoot_${safeMenu}_${safeMonth}_${snap.selectedYear}_${stamp}.png`,
+        filename: buildCaptureFilename(),
         backgroundColor: '#0A0E17',
+        copyToClipboard: true,
       });
+      setScreenshotCopied(res.copiedToClipboard);
       setScreenshotStatus('done');
-      setTimeout(() => setScreenshotStatus('idle'), 2200);
+      setTimeout(() => {
+        setScreenshotStatus('idle');
+        setScreenshotCopied(false);
+      }, 2600);
     } catch (err) {
       console.error('Screenshoot gagal:', err);
       setScreenshotStatus('error');
       setTimeout(() => setScreenshotStatus('idle'), 2500);
     }
-  }, [activeLens, filters.BULAN, screenshotStatus, sidebarItems, snap.selectedYear]);
+  }, [buildCaptureFilename, copyHdStatus, screenshotStatus]);
+
+  const handleCopyScreenshotHd = useCallback(async () => {
+    if (!mainPanelRef.current || screenshotStatus === 'capturing' || copyHdStatus === 'copying') return;
+    setCopyHdStatus('copying');
+    try {
+      const res = await copyElementToClipboardPng({
+        element: mainPanelRef.current,
+        filename: buildCaptureFilename(),
+        backgroundColor: '#0A0E17',
+      });
+      setCopyHdStatus(res.copiedToClipboard ? 'copied' : 'downloaded');
+      setTimeout(() => setCopyHdStatus('idle'), 2600);
+    } catch (err) {
+      console.error('Copy HD gagal:', err);
+      setCopyHdStatus('error');
+      setTimeout(() => setCopyHdStatus('idle'), 2500);
+    }
+  }, [buildCaptureFilename, copyHdStatus, screenshotStatus]);
 
   return (
     <div
@@ -5733,7 +5764,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                 </div>
               </div>
 
-              {/* TOP-RIGHT ACTIONS: EXPORT PDF + SCREENSHOOT LAYAR */}
+              {/* TOP-RIGHT ACTIONS: EXPORT PDF + SCREENSHOOT LAYAR HD + COPY HD */}
               <div data-capture-hide="true" className="flex items-center gap-2 ml-auto shrink-0">
                 <button
                   type="button"
@@ -5746,9 +5777,9 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
 
                 <button
                   type="button"
-                  disabled={screenshotStatus === 'capturing'}
+                  disabled={screenshotStatus === 'capturing' || copyHdStatus === 'copying'}
                   onClick={handleScreenshot}
-                  title="Ambil gambar seluruh tampilan menu dashboard yang sedang dibuka"
+                  title="Simpan & copy gambar Ultra-HD (4x PNG lossless) seluruh tampilan menu dashboard"
                   className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-md ${
                     screenshotStatus === 'done'
                       ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-emerald-500/15'
@@ -5760,12 +5791,12 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                   {screenshotStatus === 'capturing' ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300" />
-                      <span>Menyimpan...</span>
+                      <span>Render HD...</span>
                     </>
                   ) : screenshotStatus === 'done' ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>Tersimpan ✓</span>
+                      <span>{screenshotCopied ? 'Tersimpan & Tercopy HD ✓' : 'Tersimpan HD ✓'}</span>
                     </>
                   ) : screenshotStatus === 'error' ? (
                     <>
@@ -5776,6 +5807,47 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                     <>
                       <Camera className="w-3.5 h-3.5 text-cyan-300" />
                       <span>Screenshoot Layar</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={screenshotStatus === 'capturing' || copyHdStatus === 'copying'}
+                  onClick={handleCopyScreenshotHd}
+                  title="Copy gambar Ultra-HD (PNG lossless) ke clipboard agar langsung bisa di-paste ke WhatsApp/Email tanpa pecah"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-md ${
+                    copyHdStatus === 'copied' || copyHdStatus === 'downloaded'
+                      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-emerald-500/15'
+                      : copyHdStatus === 'error'
+                      ? 'bg-rose-500/20 border-rose-400/60 text-rose-200 shadow-rose-500/15'
+                      : 'bg-[#162033] hover:bg-[#1E2B45] border-[#334563] text-slate-100'
+                  }`}
+                >
+                  {copyHdStatus === 'copying' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300" />
+                      <span>Copy HD...</span>
+                    </>
+                  ) : copyHdStatus === 'copied' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Tercopy HD ✓</span>
+                    </>
+                  ) : copyHdStatus === 'downloaded' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>File HD Tersimpan ✓</span>
+                    </>
+                  ) : copyHdStatus === 'error' ? (
+                    <>
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
+                      <span>Gagal Copy</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Copy HD</span>
                     </>
                   )}
                 </button>
