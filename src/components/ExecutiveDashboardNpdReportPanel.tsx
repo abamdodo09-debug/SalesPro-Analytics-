@@ -29,6 +29,7 @@ import {
   computeNpdDailyRows,
   computeNpdWeeklyRows,
   createDefaultNpdDailyReportState,
+  deriveSummaryFromDailyEntries,
   formatCompactDateId,
   formatShortDateId,
   loadNpdDailyReportState,
@@ -378,6 +379,26 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
     );
   };
 
+  const syncSummaryFromEntries = (
+    baseSummary: NpdManualSummary,
+    entries: NpdDailyEntry[]
+  ): NpdManualSummary => {
+    const derived = deriveSummaryFromDailyEntries(entries);
+    if (!derived) return baseSummary;
+    return {
+      ...baseSummary,
+      activeDate: derived.latestDate,
+      todaySellInValue: derived.todaySellInValue,
+      todaySellInPcs: derived.todaySellInPcs,
+      todaySellOutValue: derived.todaySellOutValue,
+      todaySellOutPcs: derived.todaySellOutPcs,
+      monthSellInValue: derived.monthSellInValue,
+      monthSellInPcs: derived.monthSellInPcs,
+      monthSellOutValue: derived.monthSellOutValue,
+      monthSellOutPcs: derived.monthSellOutPcs,
+    };
+  };
+
   const handleLogTodayToDailyTable = () => {
     const targetDate = s.activeDate || new Date().toISOString().slice(0, 10);
     const existingIdx = reportState.dailyEntries.findIndex((e) => e.date === targetDate);
@@ -425,43 +446,23 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
 
     persistState(
       {
-        ...reportState,
+        summary: syncSummaryFromEntries(reportState.summary, nextEntries),
         dailyEntries: nextEntries,
       },
-      `Data tanggal ${formatShortDateId(targetDate)} disimpan ke Rincian Harian`
+      `Data tanggal ${formatShortDateId(targetDate)} disimpan & Bulan Ini disinkronkan`
     );
   };
 
   const handleSyncMonthFromDaily = () => {
-    const activeMonthPrefix = (reportState.summary.activeDate || '').slice(0, 7);
-    const scoped = activeMonthPrefix
-      ? reportState.dailyEntries.filter((e) => e.date.startsWith(activeMonthPrefix))
-      : reportState.dailyEntries;
-    const pool = scoped.length > 0 ? scoped : reportState.dailyEntries;
-
-    let sumInVal = 0;
-    let sumInPcs = 0;
-    let sumOutVal = 0;
-    let sumOutPcs = 0;
-    for (let i = 0; i < pool.length; i++) {
-      sumInVal += pool[i].sellInValue;
-      sumInPcs += pool[i].sellInPcs;
-      sumOutVal += pool[i].sellOutValue;
-      sumOutPcs += pool[i].sellOutPcs;
-    }
+    const derived = deriveSummaryFromDailyEntries(reportState.dailyEntries);
+    if (!derived) return;
 
     persistState(
       {
         ...reportState,
-        summary: {
-          ...reportState.summary,
-          monthSellInValue: sumInVal,
-          monthSellInPcs: sumInPcs,
-          monthSellOutValue: sumOutVal,
-          monthSellOutPcs: sumOutPcs,
-        },
+        summary: syncSummaryFromEntries(reportState.summary, reportState.dailyEntries),
       },
-      'Total Bulan Ini disinkronkan dari Rincian Harian'
+      'Hari Ini (tgl terakhir) & Bulan Ini (tgl 1–akhir) disinkronkan'
     );
   };
 
@@ -502,7 +503,10 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
     }
 
     persistState(
-      { ...reportState, dailyEntries: nextEntries },
+      {
+        summary: syncSummaryFromEntries(reportState.summary, nextEntries),
+        dailyEntries: nextEntries,
+      },
       `Baris tanggal ${formatShortDateId(newRowDraft.date)} ditambahkan`
     );
     setIsAddingRow(false);
@@ -536,14 +540,26 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
           }
         : r
     );
-    persistState({ ...reportState, dailyEntries: nextEntries }, 'Baris harian diperbarui');
+    persistState(
+      {
+        summary: syncSummaryFromEntries(reportState.summary, nextEntries),
+        dailyEntries: nextEntries,
+      },
+      'Baris harian diperbarui'
+    );
     setEditingRowId(null);
     setRowDraft(null);
   };
 
   const handleDeleteRow = (id: string) => {
     const nextEntries = reportState.dailyEntries.filter((r) => r.id !== id);
-    persistState({ ...reportState, dailyEntries: nextEntries }, 'Baris harian dihapus');
+    persistState(
+      {
+        summary: syncSummaryFromEntries(reportState.summary, nextEntries),
+        dailyEntries: nextEntries,
+      },
+      'Baris harian dihapus'
+    );
   };
 
   const handleResetAll = () => {
@@ -581,6 +597,52 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
 
   const latestDaily = computedDaily[computedDaily.length - 1] || null;
   const latestWeekly = computedWeekly[computedWeekly.length - 1] || null;
+
+  // Showcase & Ringkasan otomatis dari Rincian Harian:
+  // - Hari Ini = tanggal report terakhir
+  // - Bulan Ini = tanggal 1 sampai tanggal akhir di bulan report terakhir
+  const derivedDailySummary = useMemo(
+    () => deriveSummaryFromDailyEntries(reportState.dailyEntries),
+    [reportState.dailyEntries]
+  );
+
+  const showcaseReportDate = derivedDailySummary?.latestDate || s.activeDate;
+  const showcaseTodaySellInValue = derivedDailySummary
+    ? derivedDailySummary.todaySellInValue
+    : s.todaySellInValue;
+  const showcaseTodaySellInPcs = derivedDailySummary
+    ? derivedDailySummary.todaySellInPcs
+    : s.todaySellInPcs;
+  const showcaseMonthSellInValue = derivedDailySummary
+    ? derivedDailySummary.monthSellInValue
+    : s.monthSellInValue;
+  const showcaseMonthSellInPcs = derivedDailySummary
+    ? derivedDailySummary.monthSellInPcs
+    : s.monthSellInPcs;
+
+  const showcaseTodaySellOutValue = derivedDailySummary
+    ? derivedDailySummary.todaySellOutValue
+    : s.todaySellOutValue;
+  const showcaseTodaySellOutPcs = derivedDailySummary
+    ? derivedDailySummary.todaySellOutPcs
+    : s.todaySellOutPcs;
+  const showcaseMonthSellOutValue = derivedDailySummary
+    ? derivedDailySummary.monthSellOutValue
+    : s.monthSellOutValue;
+  const showcaseMonthSellOutPcs = derivedDailySummary
+    ? derivedDailySummary.monthSellOutPcs
+    : s.monthSellOutPcs;
+
+  const showcaseSellInValAchPct =
+    s.targetSellInValue > 0
+      ? calcAchievementPct(showcaseMonthSellInValue, s.targetSellInValue)
+      : calcAchievementPct(showcaseMonthSellInPcs, s.targetSellInPcs);
+  const showcaseSellInPcsAchPct = calcAchievementPct(showcaseMonthSellInPcs, s.targetSellInPcs);
+  const showcaseSellOutValAchPct =
+    s.targetSellOutValue > 0
+      ? calcAchievementPct(showcaseMonthSellOutValue, s.targetSellOutValue)
+      : calcAchievementPct(showcaseMonthSellOutPcs, s.targetSellOutPcs);
+  const showcaseSellOutPcsAchPct = calcAchievementPct(showcaseMonthSellOutPcs, s.targetSellOutPcs);
 
   const sellInValAchPct = calcAchievementPct(s.monthSellInValue, s.targetSellInValue);
   const sellInPcsAchPct = calcAchievementPct(s.monthSellInPcs, s.targetSellInPcs);
@@ -627,6 +689,10 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
   const activeMonthPcs = isSellIn ? s.monthSellInPcs : s.monthSellOutPcs;
   const activeValAchPct = isSellIn ? sellInValAchPct : sellOutValAchPct;
   const activePcsAchPct = isSellIn ? sellInPcsAchPct : sellOutPcsAchPct;
+  const activeRingkasanMonthVal = isSellIn ? showcaseMonthSellInValue : showcaseMonthSellOutValue;
+  const activeRingkasanMonthPcs = isSellIn ? showcaseMonthSellInPcs : showcaseMonthSellOutPcs;
+  const activeRingkasanValAchPct = isSellIn ? showcaseSellInValAchPct : showcaseSellOutValAchPct;
+  const activeRingkasanPcsAchPct = isSellIn ? showcaseSellInPcsAchPct : showcaseSellOutPcsAchPct;
 
   const chartPoints = useMemo(() => {
     if (chartViewMode === 'weekly') {
@@ -1005,8 +1071,8 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                 Progress Target {isSellIn ? 'Sell In' : 'Sell Out'} (Value &amp; Pcs)
               </span>
               <span className="font-bold text-slate-200">
-                {formatCompactIdr(activeMonthVal)} / {formatCompactIdr(activeTargetVal)} ({activeValAchPct}% Val) ·{' '}
-                {formatNumber(activeMonthPcs)} / {formatNumber(activeTargetPcs)} pcs ({activePcsAchPct}% Pcs)
+                {formatCompactIdr(activeRingkasanMonthVal)} / {formatCompactIdr(activeTargetVal)} ({activeRingkasanValAchPct}% Val) ·{' '}
+                {formatNumber(activeRingkasanMonthPcs)} / {formatNumber(activeTargetPcs)} pcs ({activeRingkasanPcsAchPct}% Pcs)
               </span>
             </div>
             <div className="w-full h-2 bg-[#1B2436] rounded-full overflow-hidden">
@@ -1016,7 +1082,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                     ? 'bg-gradient-to-r from-[#EA580C] to-[#FF8533]'
                     : 'bg-gradient-to-r from-cyan-600 to-[#00D2FF]'
                 }`}
-                style={{ width: `${Math.min(100, Math.max(0, activeValAchPct))}%` }}
+                style={{ width: `${Math.min(100, Math.max(0, activeRingkasanValAchPct))}%` }}
               />
             </div>
           </div>
@@ -1037,7 +1103,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   Ringkasan Sell In (Rp {formatNumber(sellInUnitPrice)}/pcs)
                 </span>
                 <span className="font-mono font-bold text-amber-300">
-                  Achv {sellInValAchPct}%
+                  Achv {showcaseSellInValAchPct}%
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2 text-[11px]">
@@ -1047,14 +1113,18 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   <div className="text-[10px] text-slate-400">{formatNumber(s.targetSellInPcs)} pcs</div>
                 </div>
                 <div>
-                  <div className="font-sans text-[10px] text-slate-400">Hari Ini</div>
-                  <div className="font-bold text-[#FF6B00]">{formatCompactIdr(s.todaySellInValue)}</div>
-                  <div className="text-[10px] text-slate-400">{formatNumber(s.todaySellInPcs)} pcs</div>
+                  <div className="font-sans text-[10px] text-slate-400">
+                    Hari Ini{derivedDailySummary ? ` (${formatCompactDateId(showcaseReportDate)})` : ''}
+                  </div>
+                  <div className="font-bold text-[#FF6B00]">{formatCompactIdr(showcaseTodaySellInValue)}</div>
+                  <div className="text-[10px] text-slate-400">{formatNumber(showcaseTodaySellInPcs)} pcs</div>
                 </div>
                 <div>
-                  <div className="font-sans text-[10px] text-slate-400">Bulan Ini</div>
-                  <div className="font-bold text-amber-300">{formatCompactIdr(s.monthSellInValue)}</div>
-                  <div className="text-[10px] text-slate-400">{formatNumber(s.monthSellInPcs)} pcs</div>
+                  <div className="font-sans text-[10px] text-slate-400">
+                    Bulan Ini{derivedDailySummary ? ` (01–${showcaseReportDate.slice(8, 10)})` : ''}
+                  </div>
+                  <div className="font-bold text-amber-300">{formatCompactIdr(showcaseMonthSellInValue)}</div>
+                  <div className="text-[10px] text-slate-400">{formatNumber(showcaseMonthSellInPcs)} pcs</div>
                 </div>
               </div>
             </button>
@@ -1073,7 +1143,7 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   Ringkasan Sell Out (Rp {formatNumber(sellOutUnitPrice)}/pcs)
                 </span>
                 <span className="font-mono font-bold text-cyan-200">
-                  Achv {sellOutValAchPct}%
+                  Achv {showcaseSellOutValAchPct}%
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2 text-[11px]">
@@ -1083,14 +1153,18 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                   <div className="text-[10px] text-slate-400">{formatNumber(s.targetSellOutPcs)} pcs</div>
                 </div>
                 <div>
-                  <div className="font-sans text-[10px] text-slate-400">Hari Ini</div>
-                  <div className="font-bold text-[#00D2FF]">{formatCompactIdr(s.todaySellOutValue)}</div>
-                  <div className="text-[10px] text-slate-400">{formatNumber(s.todaySellOutPcs)} pcs</div>
+                  <div className="font-sans text-[10px] text-slate-400">
+                    Hari Ini{derivedDailySummary ? ` (${formatCompactDateId(showcaseReportDate)})` : ''}
+                  </div>
+                  <div className="font-bold text-[#00D2FF]">{formatCompactIdr(showcaseTodaySellOutValue)}</div>
+                  <div className="text-[10px] text-slate-400">{formatNumber(showcaseTodaySellOutPcs)} pcs</div>
                 </div>
                 <div>
-                  <div className="font-sans text-[10px] text-slate-400">Bulan Ini</div>
-                  <div className="font-bold text-cyan-300">{formatCompactIdr(s.monthSellOutValue)}</div>
-                  <div className="text-[10px] text-slate-400">{formatNumber(s.monthSellOutPcs)} pcs</div>
+                  <div className="font-sans text-[10px] text-slate-400">
+                    Bulan Ini{derivedDailySummary ? ` (01–${showcaseReportDate.slice(8, 10)})` : ''}
+                  </div>
+                  <div className="font-bold text-cyan-300">{formatCompactIdr(showcaseMonthSellOutValue)}</div>
+                  <div className="text-[10px] text-slate-400">{formatNumber(showcaseMonthSellOutPcs)} pcs</div>
                 </div>
               </div>
             </button>
@@ -1276,56 +1350,76 @@ export const ExecutiveDashboardNpdReportPanel: React.FC = React.memo(() => {
                 {s.reportTitle || DEFAULT_NPD_REPORT_HEADER}
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Periode Laporan: {formatShortDateId(s.activeDate)} · Performa Harian &amp; Mingguan (Sell In &amp; Sell Out)
+                {derivedDailySummary
+                  ? `Periode Laporan: ${formatShortDateId(derivedDailySummary.monthStartDate)} – ${formatShortDateId(
+                      showcaseReportDate
+                    )} · Report Terakhir: ${formatShortDateId(showcaseReportDate)}`
+                  : `Periode Laporan: ${formatShortDateId(s.activeDate)} · Performa Harian & Mingguan (Sell In & Sell Out)`}
               </p>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-1 font-mono tabular-nums text-left">
               <div className="bg-[#0A0E17]/80 border border-[#243147] rounded-lg px-2.5 py-2">
-                <div className="font-sans text-[10px] font-bold uppercase text-[#FF6B00]">
-                  Sell In Hari Ini
+                <div className="flex items-center justify-between gap-1 font-sans text-[10px] font-bold uppercase text-[#FF6B00]">
+                  <span>Sell In Hari Ini</span>
+                  <span className="font-mono text-[9.5px] text-slate-400">
+                    {formatCompactDateId(showcaseReportDate)}
+                  </span>
                 </div>
                 <div className="text-xs sm:text-sm font-black text-white mt-0.5">
-                  {formatRupiah(s.todaySellInValue)}
+                  {formatRupiah(showcaseTodaySellInValue)}
                 </div>
                 <div className="text-[10.5px] text-amber-300">
-                  {formatNumber(s.todaySellInPcs)} pcs
+                  {formatNumber(showcaseTodaySellInPcs)} pcs
                 </div>
               </div>
 
               <div className="bg-[#0A0E17]/80 border border-[#243147] rounded-lg px-2.5 py-2">
-                <div className="font-sans text-[10px] font-bold uppercase text-amber-300">
-                  Sell In Bulan Ini
+                <div className="flex items-center justify-between gap-1 font-sans text-[10px] font-bold uppercase text-amber-300">
+                  <span>Sell In Bulan Ini</span>
+                  {derivedDailySummary && (
+                    <span className="font-mono text-[9.5px] text-slate-400">
+                      01–{showcaseReportDate.slice(8, 10)}/{showcaseReportDate.slice(5, 7)}
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs sm:text-sm font-black text-white mt-0.5">
-                  {formatRupiah(s.monthSellInValue)}
+                  {formatRupiah(showcaseMonthSellInValue)}
                 </div>
                 <div className="text-[10.5px] text-slate-300">
-                  {formatNumber(s.monthSellInPcs)} pcs · {sellInValAchPct}%
+                  {formatNumber(showcaseMonthSellInPcs)} pcs · {showcaseSellInValAchPct}%
                 </div>
               </div>
 
               <div className="bg-[#0A0E17]/80 border border-[#243147] rounded-lg px-2.5 py-2">
-                <div className="font-sans text-[10px] font-bold uppercase text-[#00D2FF]">
-                  Sell Out Hari Ini
+                <div className="flex items-center justify-between gap-1 font-sans text-[10px] font-bold uppercase text-[#00D2FF]">
+                  <span>Sell Out Hari Ini</span>
+                  <span className="font-mono text-[9.5px] text-slate-400">
+                    {formatCompactDateId(showcaseReportDate)}
+                  </span>
                 </div>
                 <div className="text-xs sm:text-sm font-black text-white mt-0.5">
-                  {formatRupiah(s.todaySellOutValue)}
+                  {formatRupiah(showcaseTodaySellOutValue)}
                 </div>
                 <div className="text-[10.5px] text-cyan-300">
-                  {formatNumber(s.todaySellOutPcs)} pcs
+                  {formatNumber(showcaseTodaySellOutPcs)} pcs
                 </div>
               </div>
 
               <div className="bg-[#0A0E17]/80 border border-[#243147] rounded-lg px-2.5 py-2">
-                <div className="font-sans text-[10px] font-bold uppercase text-cyan-200">
-                  Sell Out Bulan Ini
+                <div className="flex items-center justify-between gap-1 font-sans text-[10px] font-bold uppercase text-cyan-200">
+                  <span>Sell Out Bulan Ini</span>
+                  {derivedDailySummary && (
+                    <span className="font-mono text-[9.5px] text-slate-400">
+                      01–{showcaseReportDate.slice(8, 10)}/{showcaseReportDate.slice(5, 7)}
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs sm:text-sm font-black text-white mt-0.5">
-                  {formatRupiah(s.monthSellOutValue)}
+                  {formatRupiah(showcaseMonthSellOutValue)}
                 </div>
                 <div className="text-[10.5px] text-slate-300">
-                  {formatNumber(s.monthSellOutPcs)} pcs · {sellOutValAchPct}%
+                  {formatNumber(showcaseMonthSellOutPcs)} pcs · {showcaseSellOutValAchPct}%
                 </div>
               </div>
             </div>

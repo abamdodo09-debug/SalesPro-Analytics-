@@ -377,3 +377,69 @@ export function computeNpdDailyRows(entries: NpdDailyEntry[]): NpdDailyComputedR
     };
   });
 }
+
+export interface NpdDerivedMonthSummary {
+  hasEntries: boolean;
+  latestDate: string;
+  monthPrefix: string;
+  monthStartDate: string;
+  monthEndDate: string;
+  monthDaysCount: number;
+  todaySellInValue: number;
+  todaySellInPcs: number;
+  todaySellOutValue: number;
+  todaySellOutPcs: number;
+  monthSellInValue: number;
+  monthSellInPcs: number;
+  monthSellOutValue: number;
+  monthSellOutPcs: number;
+}
+
+/**
+ * Menghitung ringkasan otomatis dari Rincian Harian:
+ * - Hari Ini (Sell In & Sell Out): diambil dari tanggal report terakhir.
+ * - Bulan Ini (Sell In & Sell Out): diakumulasi dari tanggal 1 sampai tanggal akhir di bulan report terakhir.
+ */
+export function deriveSummaryFromDailyEntries(
+  entries: NpdDailyEntry[]
+): NpdDerivedMonthSummary | null {
+  if (!entries || entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+  const latestRow = sorted[sorted.length - 1];
+  const monthPrefix = latestRow.date.slice(0, 7);
+  const startIso = `${monthPrefix}-01`;
+  const endIso = `${monthPrefix}-31`;
+
+  const monthRows = sorted.filter((row) => row.date >= startIso && row.date <= endIso);
+  const pool = monthRows.length > 0 ? monthRows : [latestRow];
+
+  let monthSellInValue = 0;
+  let monthSellInPcs = 0;
+  let monthSellOutValue = 0;
+  let monthSellOutPcs = 0;
+
+  for (let i = 0; i < pool.length; i++) {
+    monthSellInValue += pool[i].sellInValue;
+    monthSellInPcs += pool[i].sellInPcs;
+    monthSellOutValue += pool[i].sellOutValue;
+    monthSellOutPcs += pool[i].sellOutPcs;
+  }
+
+  return {
+    hasEntries: true,
+    latestDate: latestRow.date,
+    monthPrefix,
+    monthStartDate: startIso,
+    monthEndDate: latestRow.date,
+    monthDaysCount: pool.length,
+    todaySellInValue: latestRow.sellInValue,
+    todaySellInPcs: latestRow.sellInPcs,
+    todaySellOutValue: latestRow.sellOutValue,
+    todaySellOutPcs: latestRow.sellOutPcs,
+    monthSellInValue,
+    monthSellInPcs,
+    monthSellOutValue,
+    monthSellOutPcs,
+  };
+}
+
