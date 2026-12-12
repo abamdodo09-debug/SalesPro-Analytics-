@@ -42,8 +42,8 @@ function getLocalIsoDate(): string {
 
 export function createDefaultDocMeta(): SopDocMeta {
   return {
-    docNumberAsm: 'SOP-MKT-ASM-001',
-    docNumberTse: 'SOP-SLS-TSE-001',
+    docNumberAsm: 'JD-MKT-ASM-001',
+    docNumberTse: 'JD-SLS-TSE-001',
     revision: '01',
     effectiveDate: getLocalIsoDate(),
     preparedBy: 'Admin Support Marketing',
@@ -189,11 +189,15 @@ export function loadSopState(): SopState {
     const rawMeta = parsed?.docMeta;
     const docMeta: SopDocMeta = {
       docNumberAsm:
-        typeof rawMeta?.docNumberAsm === 'string' && rawMeta.docNumberAsm.trim()
+        typeof rawMeta?.docNumberAsm === 'string' &&
+        rawMeta.docNumberAsm.trim() &&
+        rawMeta.docNumberAsm !== 'SOP-MKT-ASM-001'
           ? rawMeta.docNumberAsm
           : defaultMeta.docNumberAsm,
       docNumberTse:
-        typeof rawMeta?.docNumberTse === 'string' && rawMeta.docNumberTse.trim()
+        typeof rawMeta?.docNumberTse === 'string' &&
+        rawMeta.docNumberTse.trim() &&
+        rawMeta.docNumberTse !== 'SOP-SLS-TSE-001'
           ? rawMeta.docNumberTse
           : defaultMeta.docNumberTse,
       revision:
@@ -241,7 +245,7 @@ export function loadSopState(): SopState {
         return {
           id: row.id,
           category: normalizeCategory(row.category),
-          title: typeof row.title === 'string' && row.title.trim() ? row.title : 'SOP Tanpa Judul',
+          title: typeof row.title === 'string' && row.title.trim() ? row.title : 'Jobdesk Tanpa Judul',
           description: typeof row.description === 'string' ? row.description : '',
           pic: typeof row.pic === 'string' ? row.pic : '',
           frequency: normalizeFrequency(row.frequency),
