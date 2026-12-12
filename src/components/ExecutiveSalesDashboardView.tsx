@@ -76,6 +76,7 @@ import {
 import { AchieveQuartalDashboardPanel } from './ExecutiveDashboardQuartalPanel';
 import { ExecutiveDashboardReviewSkuPanel } from './ExecutiveDashboardReviewSkuPanel';
 import { ExecutiveDashboardNpdReportPanel } from './ExecutiveDashboardNpdReportPanel';
+import { ExecutiveDashboardSopPanel } from './ExecutiveDashboardSopPanel';
 import {
   Camera,
   Loader2,
@@ -106,6 +107,7 @@ import {
   Crown,
   ClipboardList,
   Copy,
+  BookCheck,
 } from 'lucide-react';
 
 interface ExecutiveSalesDashboardViewProps {
@@ -5634,6 +5636,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
       { id: 'kpi_trainer', label: 'KPI Trainer', icon: <GraduationCap className="w-3.5 h-3.5" /> },
       { id: 'achieve_quartal', label: 'Achieve Quartal', icon: <Crown className="w-3.5 h-3.5" /> },
       { id: 'report_daily_npd', label: 'Report Daily NPD', icon: <ClipboardList className="w-3.5 h-3.5" /> },
+      { id: 'sop', label: 'SOP', icon: <BookCheck className="w-3.5 h-3.5" /> },
     ],
     []
   );
@@ -6293,6 +6296,15 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
               data-capture-hide={activeLens !== 'report_daily_npd' ? 'true' : undefined}
             >
               <ExecutiveDashboardNpdReportPanel />
+            </div>
+          )}
+
+          {(activeLens === 'sop' || visitedLenses.has('sop')) && (
+            <div
+              className={activeLens === 'sop' ? 'flex-1 flex flex-col' : 'hidden'}
+              data-capture-hide={activeLens !== 'sop' ? 'true' : undefined}
+            >
+              <ExecutiveDashboardSopPanel />
             </div>
           )}
 

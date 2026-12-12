@@ -17,7 +17,8 @@ export type SidebarLens =
   | 'kpi_sales'
   | 'kpi_trainer'
   | 'achieve_quartal'
-  | 'report_daily_npd';
+  | 'report_daily_npd'
+  | 'sop';
 
 export function formatCompactIdr(val: number): string {
   if (!Number.isFinite(val)) return 'Rp 0';
