@@ -44,7 +44,7 @@ function getLocalIsoDate(): string {
 export function createDefaultDocMeta(): SopDocMeta {
   return {
     docNumberAsm: 'JD-MKT-ASM-001',
-    docNumberTse: 'JD-SLS-TSE-001',
+    docNumberTse: 'JD-SLS-TSA-001',
     docNumberBa: 'JD-SLS-BA-001',
     revision: '01',
     effectiveDate: getLocalIsoDate(),
@@ -88,7 +88,7 @@ export function createDefaultSopItems(): SopTaskItem[] {
       category: 'admin_support_marketing',
       title: 'Kontrol Distribusi Tester, POSM & Material Campaign NPD',
       description:
-        '1. Cek kebutuhan materi promosi (display, wobbler, tester produk baru) tiap area.\n2. Pastikan jadwal pengiriman ke gudang/toko sesuai timeline peluncuran campaign.\n3. Catat nomor resi dan konfirmasi tanda terima dari TSE atau PIC toko.',
+        '1. Cek kebutuhan materi promosi (display, wobbler, tester produk baru) tiap area.\n2. Pastikan jadwal pengiriman ke gudang/toko sesuai timeline peluncuran campaign.\n3. Catat nomor resi dan konfirmasi tanda terima dari TSA atau PIC toko.',
       pic: 'Admin Support Marketing',
       frequency: 'Mingguan',
       waktu: '16:00 WIB',
@@ -108,14 +108,14 @@ export function createDefaultSopItems(): SopTaskItem[] {
       updatedAt: nowIso,
     },
 
-    // SOP TSE (TERRITORY SALES EXECUTIVE)
+    // JOBDESK TSA
     {
       id: 'sop-tse-1',
       category: 'tse',
       title: 'Morning Briefing, Cek Stok & Prioritas Rute Kunjungan',
       description:
         '1. Cek daftar toko dengan penurunan omset atau stok kritis (OOS) sebelum berangkat.\n2. Pastikan bawa materi promo terbaru, daftar harga, dan target PO harian.\n3. Konfirmasi jadwal kunjungan ke PIC toko atau BA yang bertugas.',
-      pic: 'TSE (Territory Sales Executive)',
+      pic: 'TSA',
       frequency: 'Harian',
       waktu: '08:30 – 09:30 WIB',
       status: 'selesai',
@@ -127,7 +127,7 @@ export function createDefaultSopItems(): SopTaskItem[] {
       title: 'Audit Display, Planogram & Pengajuan Repeat Order (PO)',
       description:
         '1. Periksa kebersihan rak, ketersediaan tester, dan posisi display produk utama & NPD.\n2. Hitung sisa stok gudang toko dan ajukan PO pengisian ulang sebelum stok habis.\n3. Pastikan promo aktif sudah terpasang dengan harga yang sesuai ketentuan.',
-      pic: 'TSE (Territory Sales Executive)',
+      pic: 'TSA',
       frequency: 'Harian',
       waktu: '10:00 – 16:00 WIB',
       status: 'proses',
@@ -139,7 +139,7 @@ export function createDefaultSopItems(): SopTaskItem[] {
       title: 'Input Laporan Kunjungan Harian & Update Kompetitor',
       description:
         '1. Laporkan jumlah toko dikunjungi, foto display sesudah dirapikan, dan nilai PO masuk.\n2. Catat aktivitas promo atau peluncuran produk baru dari kompetitor di area.\n3. Kirim laporan kunjungan harian ke grup koordinasi.',
-      pic: 'TSE (Territory Sales Executive)',
+      pic: 'TSA',
       frequency: 'Harian',
       waktu: '17:30 WIB',
       status: 'belum',
@@ -151,7 +151,7 @@ export function createDefaultSopItems(): SopTaskItem[] {
       title: 'Follow-Up Tagihan Jatuh Tempo & Evaluasi Target Mingguan',
       description:
         '1. Cek daftar faktur toko yang mendekati atau melewati jatuh tempo (aging bills).\n2. Koordinasikan jadwal pembayaran dengan bagian keuangan toko.\n3. Susun rencana perbaikan omset untuk toko dengan performa di bawah target.',
-      pic: 'TSE (Territory Sales Executive)',
+      pic: 'TSA',
       frequency: 'Mingguan',
       waktu: '14:00 WIB',
       status: 'belum',
@@ -186,9 +186,9 @@ export function createDefaultSopItems(): SopTaskItem[] {
     {
       id: 'sop-ba-3',
       category: 'ba',
-      title: 'Kontrol Stok Rak, FIFO & Pengajuan Re-Stock ke Toko / TSE',
+      title: 'Kontrol Stok Rak, FIFO & Pengajuan Re-Stock ke Toko / TSA',
       description:
-        '1. Cek ketersediaan stok di rak display dan pastikan penataan mengikuti aturan FIFO (First In First Out).\n2. Segera isi ulang rak dari stok gudang toko bila ada varian fast-moving yang menipis.\n3. Catat SKU yang hampir habis (low stock / OOS) dan laporkan ke PIC toko serta TSE.',
+        '1. Cek ketersediaan stok di rak display dan pastikan penataan mengikuti aturan FIFO (First In First Out).\n2. Segera isi ulang rak dari stok gudang toko bila ada varian fast-moving yang menipis.\n3. Catat SKU yang hampir habis (low stock / OOS) dan laporkan ke PIC toko serta TSA.',
       pic: 'BA (Beauty Advisor)',
       frequency: 'Harian',
       waktu: '14:00 WIB',
@@ -251,7 +251,8 @@ export function loadSopState(): SopState {
       docNumberTse:
         typeof rawMeta?.docNumberTse === 'string' &&
         rawMeta.docNumberTse.trim() &&
-        rawMeta.docNumberTse !== 'SOP-SLS-TSE-001'
+        rawMeta.docNumberTse !== 'SOP-SLS-TSE-001' &&
+        rawMeta.docNumberTse !== 'JD-SLS-TSE-001'
           ? rawMeta.docNumberTse
           : defaultMeta.docNumberTse,
       docNumberBa:
@@ -300,12 +301,25 @@ export function loadSopState(): SopState {
             ? row.waktu.trim()
             : legacyTime || '17:00 WIB';
 
+        const rawTitle =
+          typeof row.title === 'string' && row.title.trim() ? row.title : 'Jobdesk Tanpa Judul';
+        const migratedTitle =
+          row.id === 'sop-ba-3' ? rawTitle.replace(/\bTSE\b/g, 'TSA') : rawTitle;
+        const rawDesc = typeof row.description === 'string' ? row.description : '';
+        const migratedDesc =
+          row.id === 'sop-asm-3' || row.id === 'sop-ba-3'
+            ? rawDesc.replace(/\bTSE\b/g, 'TSA')
+            : rawDesc;
+        const rawPic = typeof row.pic === 'string' ? row.pic : '';
+        const migratedPic =
+          rawPic === 'TSE (Territory Sales Executive)' || rawPic === 'TSE' ? 'TSA' : rawPic;
+
         return {
           id: row.id,
           category: normalizeCategory(row.category),
-          title: typeof row.title === 'string' && row.title.trim() ? row.title : 'Jobdesk Tanpa Judul',
-          description: typeof row.description === 'string' ? row.description : '',
-          pic: typeof row.pic === 'string' ? row.pic : '',
+          title: migratedTitle,
+          description: migratedDesc,
+          pic: migratedPic,
           frequency: normalizeFrequency(row.frequency),
           waktu: waktuVal,
           status: normalizeStatus(row.status),

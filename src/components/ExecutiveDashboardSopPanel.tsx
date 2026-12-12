@@ -44,7 +44,7 @@ interface SopDraft {
 
 function getDefaultPicByCategory(category: SopCategory): string {
   if (category === 'admin_support_marketing') return 'Admin Support Marketing';
-  if (category === 'tse') return 'TSE (Territory Sales Executive)';
+  if (category === 'tse') return 'TSA';
   return 'BA (Beauty Advisor)';
 }
 
@@ -83,11 +83,11 @@ const SUB_MENU_TABS: Array<{
   },
   {
     id: 'tse',
-    label: 'JOBDESK TSE',
-    docTitle: 'JOBDESK TSE (TERRITORY SALES EXECUTIVE)',
+    label: 'JOBDESK TSA',
+    docTitle: 'JOBDESK TSA',
     division: 'Field Sales & Territory Execution',
     scopeNote:
-      'Uraian tugas harian & mingguan TSE meliputi persiapan rute kunjungan, audit display & stok toko, pengajuan repeat order (PO), laporan kunjungan, dan follow-up tagihan.',
+      'Uraian tugas harian & mingguan TSA meliputi persiapan rute kunjungan, audit display & stok toko, pengajuan repeat order (PO), laporan kunjungan, dan follow-up tagihan.',
   },
   {
     id: 'ba',
@@ -448,7 +448,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
       activeSubMenu === 'admin_support_marketing'
         ? 'Jobdesk_Admin_Support_Marketing'
         : activeSubMenu === 'tse'
-        ? 'Jobdesk_TSE'
+        ? 'Jobdesk_TSA'
         : 'Jobdesk_BA';
     doc.save(`${safeName}_${new Date().toISOString().slice(0, 10)}.pdf`);
     setNotice('File PDF Jobdesk berhasil diunduh');
@@ -648,7 +648,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                 className="bg-[#0D131F] border border-[#243147] focus:border-[#FF6B00] rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer"
               >
                 <option value="admin_support_marketing">Jobdesk Admin Support Marketing</option>
-                <option value="tse">Jobdesk TSE</option>
+                <option value="tse">Jobdesk TSA</option>
                 <option value="ba">Jobdesk BA</option>
               </select>
             </div>
@@ -831,7 +831,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                 </div>
                 <div className="flex flex-col gap-1">
                   <label className="text-[11px] font-semibold text-slate-600">
-                    No. Dokumen (TSE)
+                    No. Dokumen (TSA)
                   </label>
                   <input
                     type="text"
@@ -1014,7 +1014,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                                     <option value="admin_support_marketing">
                                       Jobdesk Admin Support Marketing
                                     </option>
-                                    <option value="tse">Jobdesk TSE</option>
+                                    <option value="tse">Jobdesk TSA</option>
                                     <option value="ba">Jobdesk BA</option>
                                   </select>
                                 </div>
