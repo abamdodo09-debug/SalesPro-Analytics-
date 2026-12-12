@@ -1,7 +1,7 @@
 export const SOP_STORAGE_KEY = 'salespro_sop_data_v1';
 export const SOP_UPDATED_EVENT = 'salespro:sop_data_updated';
 
-export type SopCategory = 'admin_support_marketing' | 'tse';
+export type SopCategory = 'admin_support_marketing' | 'tse' | 'ba';
 export type SopFrequency = 'Harian' | 'Mingguan' | 'Bulanan' | 'Insidental';
 export type SopStatus = 'belum' | 'proses' | 'selesai';
 
@@ -20,6 +20,7 @@ export interface SopTaskItem {
 export interface SopDocMeta {
   docNumberAsm: string;
   docNumberTse: string;
+  docNumberBa: string;
   revision: string;
   effectiveDate: string;
   preparedBy: string;
@@ -44,6 +45,7 @@ export function createDefaultDocMeta(): SopDocMeta {
   return {
     docNumberAsm: 'JD-MKT-ASM-001',
     docNumberTse: 'JD-SLS-TSE-001',
+    docNumberBa: 'JD-SLS-BA-001',
     revision: '01',
     effectiveDate: getLocalIsoDate(),
     preparedBy: 'Admin Support Marketing',
@@ -155,11 +157,63 @@ export function createDefaultSopItems(): SopTaskItem[] {
       status: 'belum',
       updatedAt: nowIso,
     },
+
+    // JOBDESK BA (BEAUTY ADVISOR)
+    {
+      id: 'sop-ba-1',
+      category: 'ba',
+      title: 'Absensi Masuk, Standar Grooming & Kesiapan Counter / Tester',
+      description:
+        '1. Lakukan absensi kehadiran tepat waktu di toko beserta foto seragam & grooming sesuai standar brand.\n2. Bersihkan rak, glorifier, kaca, serta pastikan seluruh tester produk utama & NPD lengkap dan higienis.\n3. Cek label harga, promo berjalan, dan material POSM agar terpasang rapi sebelum jam ramai toko.',
+      pic: 'BA (Beauty Advisor)',
+      frequency: 'Harian',
+      waktu: '09:30 WIB',
+      status: 'selesai',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'sop-ba-2',
+      category: 'ba',
+      title: 'Konsultasi Pelanggan, Demo Produk & Pencapaian Target Sell Out',
+      description:
+        '1. Sambut setiap pengunjung dengan ramah, gali kebutuhan kulit/makeup, dan rekomendasikan shade atau varian yang tepat.\n2. Lakukan demo/swatch produk secara higienis serta tawarkan promo bundling atau upselling produk NPD.\n3. Pantau pencapaian omset pribadi agar target Sell Out harian dan bulanan tercapai.',
+      pic: 'BA (Beauty Advisor)',
+      frequency: 'Harian',
+      waktu: '10:00 – 21:00 WIB',
+      status: 'proses',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'sop-ba-3',
+      category: 'ba',
+      title: 'Kontrol Stok Rak, FIFO & Pengajuan Re-Stock ke Toko / TSE',
+      description:
+        '1. Cek ketersediaan stok di rak display dan pastikan penataan mengikuti aturan FIFO (First In First Out).\n2. Segera isi ulang rak dari stok gudang toko bila ada varian fast-moving yang menipis.\n3. Catat SKU yang hampir habis (low stock / OOS) dan laporkan ke PIC toko serta TSE.',
+      pic: 'BA (Beauty Advisor)',
+      frequency: 'Harian',
+      waktu: '14:00 WIB',
+      status: 'belum',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'sop-ba-4',
+      category: 'ba',
+      title: 'Rekap & Kirim Laporan Sell Out Harian serta Update Aktivitas Toko',
+      description:
+        '1. Rekap total penjualan Sell Out harian per SKU (pcs & nominal rupiah) termasuk penjualan produk NPD.\n2. Dokumentasikan kondisi display akhir shift dan catat kendala atau promo kompetitor di toko.\n3. Kirim laporan Sell Out harian ke grup koordinasi tepat waktu sebelum pulang.',
+      pic: 'BA (Beauty Advisor)',
+      frequency: 'Harian',
+      waktu: '21:00 WIB',
+      status: 'belum',
+      updatedAt: nowIso,
+    },
   ];
 }
 
 function normalizeCategory(val: unknown): SopCategory {
-  return val === 'tse' ? 'tse' : 'admin_support_marketing';
+  if (val === 'tse') return 'tse';
+  if (val === 'ba') return 'ba';
+  return 'admin_support_marketing';
 }
 
 function normalizeFrequency(val: unknown): SopFrequency {
@@ -200,6 +254,10 @@ export function loadSopState(): SopState {
         rawMeta.docNumberTse !== 'SOP-SLS-TSE-001'
           ? rawMeta.docNumberTse
           : defaultMeta.docNumberTse,
+      docNumberBa:
+        typeof rawMeta?.docNumberBa === 'string' && rawMeta.docNumberBa.trim()
+          ? rawMeta.docNumberBa
+          : defaultMeta.docNumberBa,
       revision:
         typeof rawMeta?.revision === 'string' && rawMeta.revision.trim()
           ? rawMeta.revision
@@ -254,6 +312,14 @@ export function loadSopState(): SopState {
           updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : new Date().toISOString(),
         };
       });
+
+    // Jika data tersimpan lama belum mengenal kategori BA, sisipkan item default BA otomatis
+    const hasBaMetaOrItems =
+      typeof rawMeta?.docNumberBa === 'string' || items.some((item) => item.category === 'ba');
+    if (!hasBaMetaOrItems) {
+      const defaultBaItems = createDefaultSopItems().filter((item) => item.category === 'ba');
+      return { docMeta, items: [...items, ...defaultBaItems] };
+    }
 
     return { docMeta, items };
   } catch {

@@ -42,17 +42,20 @@ interface SopDraft {
   status: SopStatus;
 }
 
+function getDefaultPicByCategory(category: SopCategory): string {
+  if (category === 'admin_support_marketing') return 'Admin Support Marketing';
+  if (category === 'tse') return 'TSE (Territory Sales Executive)';
+  return 'BA (Beauty Advisor)';
+}
+
 function createEmptyDraft(category: SopCategory): SopDraft {
   return {
     category,
     title: '',
     description: '1. ',
-    pic:
-      category === 'admin_support_marketing'
-        ? 'Admin Support Marketing'
-        : 'TSE (Territory Sales Executive)',
+    pic: getDefaultPicByCategory(category),
     frequency: 'Harian',
-    waktu: '17:00 WIB',
+    waktu: category === 'ba' ? '09:30 WIB' : '17:00 WIB',
     status: 'belum',
   };
 }
@@ -85,6 +88,14 @@ const SUB_MENU_TABS: Array<{
     division: 'Field Sales & Territory Execution',
     scopeNote:
       'Uraian tugas harian & mingguan TSE meliputi persiapan rute kunjungan, audit display & stok toko, pengajuan repeat order (PO), laporan kunjungan, dan follow-up tagihan.',
+  },
+  {
+    id: 'ba',
+    label: 'JOBDESK BA',
+    docTitle: 'JOBDESK BA (BEAUTY ADVISOR)',
+    division: 'Beauty Advisor & Retail Counter',
+    scopeNote:
+      'Uraian tugas harian BA meliputi absensi & kesiapan grooming counter/tester, konsultasi pelanggan & demo produk untuk capai target Sell Out, kontrol stok rak, serta laporan penjualan harian.',
   },
 ];
 
@@ -122,11 +133,13 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
   const countsByCategory = useMemo(() => {
     let asm = 0;
     let tse = 0;
+    let ba = 0;
     for (let i = 0; i < sopState.items.length; i++) {
       if (sopState.items[i].category === 'admin_support_marketing') asm++;
-      else tse++;
+      else if (sopState.items[i].category === 'tse') tse++;
+      else ba++;
     }
-    return { asm, tse };
+    return { asm, tse, ba };
   }, [sopState.items]);
 
   const activeCategoryItems = useMemo(
@@ -160,7 +173,9 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
   const activeDocNumber =
     activeSubMenu === 'admin_support_marketing'
       ? sopState.docMeta.docNumberAsm
-      : sopState.docMeta.docNumberTse;
+      : activeSubMenu === 'tse'
+      ? sopState.docMeta.docNumberTse
+      : sopState.docMeta.docNumberBa;
 
   const handleSwitchSubMenu = (cat: SopCategory) => {
     setActiveSubMenu(cat);
@@ -189,11 +204,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
       category: newDraft.category,
       title: cleanTitle,
       description: newDraft.description.trim(),
-      pic:
-        newDraft.pic.trim() ||
-        (newDraft.category === 'admin_support_marketing'
-          ? 'Admin Support Marketing'
-          : 'TSE (Territory Sales Executive)'),
+      pic: newDraft.pic.trim() || getDefaultPicByCategory(newDraft.category),
       frequency: newDraft.frequency,
       waktu: newDraft.waktu.trim() || '17:00 WIB',
       status: newDraft.status,
@@ -433,9 +444,12 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
     doc.text(sopState.docMeta.reviewedBy, marginX + colW * 1.5, signY + 20, { align: 'center' });
     doc.text(sopState.docMeta.approvedBy, marginX + colW * 2.5, signY + 20, { align: 'center' });
 
-    const safeName = activeSubMenu === 'admin_support_marketing'
-      ? 'Jobdesk_Admin_Support_Marketing'
-      : 'Jobdesk_TSE';
+    const safeName =
+      activeSubMenu === 'admin_support_marketing'
+        ? 'Jobdesk_Admin_Support_Marketing'
+        : activeSubMenu === 'tse'
+        ? 'Jobdesk_TSE'
+        : 'Jobdesk_BA';
     doc.save(`${safeName}_${new Date().toISOString().slice(0, 10)}.pdf`);
     setNotice('File PDF Jobdesk berhasil diunduh');
     setTimeout(() => setNotice(null), 2600);
@@ -456,7 +470,9 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
               const count =
                 tab.id === 'admin_support_marketing'
                   ? countsByCategory.asm
-                  : countsByCategory.tse;
+                  : tab.id === 'tse'
+                  ? countsByCategory.tse
+                  : countsByCategory.ba;
               return (
                 <button
                   key={tab.id}
@@ -626,16 +642,14 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                   setNewDraft((d) => ({
                     ...d,
                     category: cat,
-                    pic:
-                      cat === 'admin_support_marketing'
-                        ? 'Admin Support Marketing'
-                        : 'TSE (Territory Sales Executive)',
+                    pic: getDefaultPicByCategory(cat),
                   }));
                 }}
                 className="bg-[#0D131F] border border-[#243147] focus:border-[#FF6B00] rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer"
               >
                 <option value="admin_support_marketing">Jobdesk Admin Support Marketing</option>
                 <option value="tse">Jobdesk TSE</option>
+                <option value="ba">Jobdesk BA</option>
               </select>
             </div>
 
@@ -829,6 +843,19 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                   />
                 </div>
                 <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-semibold text-slate-600">
+                    No. Dokumen (BA)
+                  </label>
+                  <input
+                    type="text"
+                    value={docMetaDraft.docNumberBa}
+                    onChange={(e) =>
+                      setDocMetaDraft((m) => ({ ...m, docNumberBa: e.target.value }))
+                    }
+                    className="bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono text-slate-900 outline-none focus:border-slate-800"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
                   <label className="text-[11px] font-semibold text-slate-600">Revisi</label>
                   <input
                     type="text"
@@ -988,6 +1015,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
                                       Jobdesk Admin Support Marketing
                                     </option>
                                     <option value="tse">Jobdesk TSE</option>
+                                    <option value="ba">Jobdesk BA</option>
                                   </select>
                                 </div>
 
