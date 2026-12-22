@@ -1791,8 +1791,8 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
   };
 
   const formatRupiah = (num: number): string => {
-    if (!num || num === 0) return 'Rp 0';
-    return `Rp ${num.toLocaleString('id-ID')}`;
+    if (!Number.isFinite(num) || num === 0) return 'Rp 0';
+    return `Rp ${Math.round(num).toLocaleString('id-ID')}`;
   };
 
   return (
@@ -2160,11 +2160,11 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   <th className="bg-[#9bc2e6] text-slate-950 font-bold text-[9px] py-2 px-2 text-center uppercase whitespace-nowrap border-r border-slate-700 w-28">
                     TARGET PENJUALAN 1 MINGGU
                   </th>
-                  <th className="bg-[#a9d08e] text-slate-950 font-extrabold text-[10px] py-2 px-1 text-center border-r border-slate-700 w-7">
-                    Rp
-                  </th>
-                  <th className="bg-[#c6e0b4] text-slate-950 font-black text-[11px] py-2 px-2 text-right border-slate-700 font-mono w-28">
-                    {formatNumber(calculationData.targetPenjualanMingguan)}
+                  <th
+                    colSpan={2}
+                    className="bg-[#c6e0b4] text-slate-950 font-black text-[11px] py-2 px-2 text-right border-slate-700 font-mono whitespace-nowrap"
+                  >
+                    {formatRupiah(calculationData.targetPenjualanMingguan)}
                   </th>
                 </tr>
 
@@ -2187,10 +2187,10 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                     <td
                       key={s.id}
                       onClick={() => handleOpenEditStore(s)}
-                      className="text-right p-1 border-r border-slate-300 font-bold hover:bg-yellow-50 cursor-pointer transition-colors"
+                      className="text-right p-1 border-r border-slate-300 font-bold hover:bg-yellow-50 cursor-pointer transition-colors whitespace-nowrap"
                       title={`Klik untuk mengedit Target BA + Lavojoy toko ${s.storeName} (${selectedMonth})`}
                     >
-                      {formatNumber(s.targetMonthly)}
+                      {formatRupiah(s.targetMonthly)}
                     </td>
                   ))}
                   <td className="bg-[#ff0000] text-white font-black text-center p-1 border-r border-slate-700 uppercase text-[8.5px]">
@@ -2198,9 +2198,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   </td>
                   <td
                     colSpan={2}
-                    className="text-right p-1 font-black text-red-600 border-slate-700 bg-white font-mono text-[9.5px]"
+                    className="text-right p-1 font-black text-red-600 border-slate-700 bg-white font-mono text-[9.5px] whitespace-nowrap"
                   >
-                    {formatNumber(calculationData.totalTargetMonthly)}
+                    {formatRupiah(calculationData.totalTargetMonthly)}
                   </td>
                 </tr>
 
@@ -2213,10 +2213,10 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                     <td
                       key={s.id}
                       onClick={() => handleOpenEditStore(s)}
-                      className="text-right p-1 border-r border-slate-300 font-medium hover:bg-yellow-50 cursor-pointer transition-colors text-slate-700"
+                      className="text-right p-1 border-r border-slate-300 font-medium hover:bg-yellow-50 cursor-pointer transition-colors text-slate-700 whitespace-nowrap"
                       title="Klik untuk mengedit target toko"
                     >
-                      {formatNumber(calculationData.storeDailyTargets[s.storeName] || 0)}
+                      {formatRupiah(calculationData.storeDailyTargets[s.storeName] || 0)}
                     </td>
                   ))}
                   <td className="bg-[#000000] text-white font-black text-center p-1 border-r border-slate-700 uppercase text-[8.5px]">
@@ -2224,9 +2224,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   </td>
                   <td
                     colSpan={2}
-                    className="text-right p-1 font-black text-red-600 border-slate-700 bg-white font-mono text-[9.5px]"
+                    className="text-right p-1 font-black text-red-600 border-slate-700 bg-white font-mono text-[9.5px] whitespace-nowrap"
                   >
-                    {formatNumber(calculationData.totalTargetHarian)}
+                    {formatRupiah(calculationData.totalTargetHarian)}
                   </td>
                 </tr>
 
@@ -2257,9 +2257,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                         }`}
                         title={`Klik untuk edit Pencapaian Kumulatif ${weekRangeLabel} toko ${s.storeName}${isCustom ? ' (Manual Edit)' : ' (Otomatis Rumus Kumulatif)'}`}
                       >
-                        <div className="flex items-center justify-end gap-0.5">
+                        <div className="flex items-center justify-end gap-0.5 whitespace-nowrap">
                           {isCustom && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Manual Edit Override" />}
-                          <span>{val > 0 ? formatNumber(val) : '0'}</span>
+                          <span>{formatRupiah(val)}</span>
                         </div>
                       </td>
                     );
@@ -2269,9 +2269,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   </td>
                   <td
                     colSpan={2}
-                    className="text-right p-1 font-black text-slate-950 border-slate-700 bg-white font-mono text-[9.5px]"
+                    className="text-right p-1 font-black text-slate-950 border-slate-700 bg-white font-mono text-[9.5px] whitespace-nowrap"
                   >
-                    {calculationData.totalCumulativeToDate > 0 ? formatNumber(calculationData.totalCumulativeToDate) : '0'}
+                    {formatRupiah(calculationData.totalCumulativeToDate)}
                   </td>
                 </tr>
 
@@ -2363,21 +2363,21 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                                   : 'Belum ada pencapaian Sell Out (0) • Klik ganda untuk isi manual'
                               }
                             >
-                              <span className={val > 0 ? 'font-bold text-slate-900' : 'font-semibold text-slate-400'}>
-                                {val > 0 ? formatNumber(val) : '0'}
+                              <span className={`whitespace-nowrap ${val > 0 ? 'font-bold text-slate-900' : 'font-semibold text-slate-400'}`}>
+                                {formatRupiah(val)}
                               </span>
                             </td>
                           );
                         })}
 
                         {/* Total Target Harian for that day */}
-                        <td className="p-1 border-r border-slate-700 text-right font-medium text-slate-700 bg-white">
-                          {formatNumber(calculationData.totalTargetHarian)}
+                        <td className="p-1 border-r border-slate-700 text-right font-medium text-slate-700 bg-white whitespace-nowrap">
+                          {formatRupiah(calculationData.totalTargetHarian)}
                         </td>
 
                         {/* Total Actual Pencapaian for that day */}
-                        <td className="p-1 border-r border-slate-700 text-right font-black text-slate-950 bg-white">
-                          {dailyTotal > 0 ? formatNumber(dailyTotal) : '0'}
+                        <td className="p-1 border-r border-slate-700 text-right font-black text-slate-950 bg-white whitespace-nowrap">
+                          {formatRupiah(dailyTotal)}
                         </td>
 
                         {/* Rightmost Unified Block: TARGET PENJUALAN Cards (Rowspan across all daily rows) */}
@@ -2386,14 +2386,14 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                             rowSpan={activeDaysList.length * 2}
                             className="p-2 border-slate-700 bg-[#bdd7ee] align-middle text-center"
                           >
-                            <div className="flex flex-col gap-2 max-w-[130px] mx-auto">
+                            <div className="flex flex-col gap-2 max-w-[145px] mx-auto">
                               {/* 1. White Box: TARGET PENJUALAN */}
                               <div className="bg-white border border-slate-300 rounded p-1.5 shadow-2xs text-center">
                                 <div className="text-[7.5px] font-bold text-slate-600 uppercase">
                                   TARGET PENJUALAN
                                 </div>
-                                <div className="text-[10px] font-black text-slate-950 font-mono mt-0.5">
-                                  Rp {formatNumber(calculationData.targetPenjualanMingguan)}
+                                <div className="text-[10px] font-black text-slate-950 font-mono mt-0.5 whitespace-nowrap">
+                                  {formatRupiah(calculationData.targetPenjualanMingguan)}
                                 </div>
                               </div>
 
@@ -2402,8 +2402,8 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                                 <div className="text-[7.5px] font-bold text-slate-600 uppercase">
                                   PENCAPAIAN
                                 </div>
-                                <div className="text-[10px] font-black text-slate-950 font-mono mt-0.5">
-                                  {calculationData.grandTotalActual > 0 ? formatNumber(calculationData.grandTotalActual) : '0'}
+                                <div className="text-[10px] font-black text-slate-950 font-mono mt-0.5 whitespace-nowrap">
+                                  {formatRupiah(calculationData.grandTotalActual)}
                                 </div>
                               </div>
 
@@ -2493,19 +2493,19 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   {activeStoresList.map((s) => {
                     const sTotal = calculationData.storeWeeklyTotals[s.storeName] || 0;
                     return (
-                      <td key={s.id} className="p-1 border-r border-slate-300 text-right text-slate-950 font-black">
-                        {sTotal > 0 ? formatNumber(sTotal) : '0'}
+                      <td key={s.id} className="p-1 border-r border-slate-300 text-right text-slate-950 font-black whitespace-nowrap">
+                        {formatRupiah(sTotal)}
                       </td>
                     );
                   })}
-                  <td className="p-1 border-r border-slate-700 text-right text-slate-900 font-bold bg-white">
-                    {formatNumber(calculationData.targetPenjualanMingguan)}
+                  <td className="p-1 border-r border-slate-700 text-right text-slate-900 font-bold bg-white whitespace-nowrap">
+                    {formatRupiah(calculationData.targetPenjualanMingguan)}
                   </td>
-                  <td className="p-1 border-r border-slate-700 text-right text-slate-950 font-black bg-[#f8cbad]">
-                    {calculationData.grandTotalActual > 0 ? formatNumber(calculationData.grandTotalActual) : '0'}
+                  <td className="p-1 border-r border-slate-700 text-right text-slate-950 font-black bg-[#f8cbad] whitespace-nowrap">
+                    {formatRupiah(calculationData.grandTotalActual)}
                   </td>
-                  <td className="p-1 border-slate-700 text-center font-black bg-[#f8cbad] text-slate-950">
-                    {calculationData.grandTotalActual > 0 ? formatNumber(calculationData.grandTotalActual) : '0'}
+                  <td className="p-1 border-slate-700 text-center font-black bg-[#f8cbad] text-slate-950 whitespace-nowrap">
+                    {formatRupiah(calculationData.grandTotalActual)}
                   </td>
                 </tr>
 
