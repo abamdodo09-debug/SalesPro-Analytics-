@@ -24,20 +24,22 @@ import {
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
-import { TransactionRecord, DashboardFilters } from '../types/dashboard';
+import { TransactionRecord, DashboardFilters, GasConfig } from '../types/dashboard';
 import {
   TARGETS_UPDATED_EVENT,
   MONTH_OPTIONS_2026,
   normalizeMonthKey,
   loadMonthlyTargets,
-  getExplicitBaTotalTargetOverride,
   loadBaNonLavojoyTargets,
   loadBaLavojoyTargets,
   saveBaNonLavojoyTargets,
   saveBaLavojoyTargets,
   setSingleTargetOverride,
+  getExplicitBaTotalTargetOverride,
   DEFAULT_BA_LAVOJOY_TARGET,
 } from '../services/targetManagementService';
+import { parseTransactionDate } from '../utils/analytics';
+import { resolveKeaktifanMonthAndYear } from '../services/keaktifanDataService';
 
 import {
   WeeklyStoreConfig,
@@ -49,6 +51,11 @@ import {
   STORAGE_KEY_WEEKLY_ACTUALS,
   STORAGE_KEY_WEEKLY_PERFORMA,
   STORAGE_KEY_WEEKLY_CUMULATIVE,
+  normalizeStoreAlnum,
+  normStoreNoPrefixKey,
+  normStoreKosmetikKey,
+  isStrictSellOutKet,
+  resolveWeeklyBaStores,
 } from '../utils/weeklyBaRegistry';
 
 export type { WeeklyStoreConfig };
@@ -68,26 +75,77 @@ interface ReviewWeeklySellOutBaProps {
   records: TransactionRecord[];
   allRecords?: TransactionRecord[];
   filters: DashboardFilters;
+  gasConfig?: GasConfig;
+  isSyncingSheet?: boolean;
+  onSyncGoogleSheet?: (silent?: boolean) => Promise<void> | void;
 }
 
 export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
   records,
   allRecords,
   filters,
+  gasConfig,
+  isSyncingSheet = false,
+  onSyncGoogleSheet,
 }) => {
   const sourceRecords = useMemo(() => {
     return allRecords && allRecords.length > 0 ? allRecords : records;
   }, [allRecords, records]);
 
+  const isLiveExternalData =
+    gasConfig?.dataSourceType === 'google_sheet' || gasConfig?.dataSourceType === 'imported_csv';
+
   const reportRef = useRef<HTMLDivElement>(null);
+  const hasManuallySelectedMonthRef = useRef<boolean>(false);
+
+  // Guarded auto-sync Google Sheet saat membuka menu Weekly Sell Out BA
+  const onSyncSheetRef = useRef(onSyncGoogleSheet);
+  onSyncSheetRef.current = onSyncGoogleSheet;
+  const lastWeeklySyncAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (
+      gasConfig?.webAppUrl &&
+      gasConfig.dataSourceType === 'google_sheet' &&
+      onSyncSheetRef.current &&
+      Date.now() - lastWeeklySyncAtRef.current > 8_000
+    ) {
+      lastWeeklySyncAtRef.current = Date.now();
+      void onSyncSheetRef.current(true);
+    }
+  }, [gasConfig?.webAppUrl, gasConfig?.dataSourceType]);
+
+  // Deteksi bulan & tahun terbaru dari data Google Sheet yang terhubung
+  const latestSheetMonthYear = useMemo(() => {
+    let bestTs = -1;
+    let bestMonth = '';
+    let bestYear = 0;
+    for (let i = 0; i < sourceRecords.length; i++) {
+      const r = sourceRecords[i];
+      const my = resolveKeaktifanMonthAndYear(r);
+      if (!my.month || !my.year) continue;
+      const dt = parseTransactionDate(r);
+      const ts = dt ? dt.getTime() : new Date(my.year, MONTH_NAMES.indexOf(my.month) || 0, 1).getTime();
+      // Prioritaskan baris SELL OUT murni terbaru jika ada
+      const weightedTs = ts + (isStrictSellOutKet(r.KET) ? 1 : 0);
+      if (weightedTs > bestTs) {
+        bestTs = weightedTs;
+        bestMonth = my.month;
+        bestYear = my.year;
+      }
+    }
+    return bestMonth && bestYear > 0 ? { month: bestMonth, year: bestYear } : null;
+  }, [sourceRecords]);
 
   // Filter States
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const activeYr =
+      filters.TAHUN && filters.TAHUN !== 'ALL' ? filters.TAHUN : '2026';
     if (filters.BULAN && filters.BULAN !== 'ALL') {
       const b = filters.BULAN.toUpperCase();
-      return b.includes('2026') ? b : `${b} 2026`;
+      return /20\d{2}/.test(b) ? b : `${b} ${activeYr}`;
     }
-    return 'SEPTEMBER 2026';
+    return `SEPTEMBER ${activeYr}`;
   });
 
   // Week selection: Week 1, Week 2, Week 3, Week 4 (Week 4 & 5 digabung per instruksi user)
@@ -146,13 +204,21 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
   // Filter Trainer (ALL, ARA, RATIH, ONLINE)
   const [selectedTrainer, setSelectedTrainer] = useState<string>('ALL');
 
-  // Otomatis sinkron dengan Filter Terintegrasi (Global Filters)
+  // Otomatis sinkron dengan Filter Terintegrasi & bulan terbaru Google Sheet
   useEffect(() => {
+    const yr =
+      filters.TAHUN && filters.TAHUN !== 'ALL'
+        ? filters.TAHUN
+        : latestSheetMonthYear
+        ? String(latestSheetMonthYear.year)
+        : '2026';
     if (filters.BULAN && filters.BULAN !== 'ALL') {
       const b = filters.BULAN.toUpperCase();
-      setSelectedMonth(b.includes('2026') ? b : `${b} 2026`);
+      setSelectedMonth(/20\d{2}/.test(b) ? b : `${b} ${yr}`);
+    } else if (!hasManuallySelectedMonthRef.current && latestSheetMonthYear) {
+      setSelectedMonth(`${latestSheetMonthYear.month} ${latestSheetMonthYear.year}`);
     }
-  }, [filters.BULAN]);
+  }, [filters.BULAN, filters.TAHUN, latestSheetMonthYear]);
 
   useEffect(() => {
     if (filters.SALES && filters.SALES !== 'ALL') {
@@ -174,11 +240,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     };
   }, []);
 
-  // Strictly filter Google Sheet records to ONLY SELL OUT transactions (never SELL IN or RETURN)
-  const sellOutSourceRecords = useMemo(() => {
+  // Scoped records following global Brand / Kategori / SPV / SKU filters (for BA metadata fallback across rows)
+  const scopedSourceRecords = useMemo(() => {
     return sourceRecords.filter((r) => {
-      const ketUpper = (r.KET || '').trim().toUpperCase();
-      if (ketUpper !== 'SELL OUT' && !ketUpper.includes('SELL OUT')) return false;
       if (filters.BRAND && filters.BRAND !== 'ALL' && (r.BRAND || '').trim().toUpperCase() !== filters.BRAND.trim().toUpperCase()) return false;
       if (filters.KATEGORI && filters.KATEGORI !== 'ALL' && (r.KATEGORI || '').trim().toUpperCase() !== filters.KATEGORI.trim().toUpperCase()) return false;
       if (filters.SPV && filters.SPV !== 'ALL' && (r.SPV || '').trim().toUpperCase() !== filters.SPV.trim().toUpperCase()) return false;
@@ -193,124 +257,88 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     });
   }, [sourceRecords, filters.BRAND, filters.KATEGORI, filters.SPV, filters.SKU]);
 
-  // Extract distinct sales reps from configured stores and connected Google Sheets Sell Out records
+  // Strictly filter Google Sheet records to ONLY genuine SELL OUT transactions
+  // (never SELL IN, RETURN/RETUR, BATAL/CANCEL/VOID, TAKING ORDER, or blank KET)
+  const sellOutSourceRecords = useMemo(() => {
+    return scopedSourceRecords.filter((r) => isStrictSellOutKet(r.KET));
+  }, [scopedSourceRecords]);
+
+  // Month parse early for period-accurate BA resolution from connected Google Sheet
+  const { year: activePeriodYear, monthIdx: activePeriodMonthIdx } = useMemo(() => {
+    const parts = selectedMonth.trim().split(' ');
+    const mName = (parts[0] || '').toUpperCase();
+    const yr = parts[1] ? parseInt(parts[1], 10) : 2026;
+    const mIdx = MONTH_NAMES.indexOf(mName) !== -1 ? MONTH_NAMES.indexOf(mName) : 8;
+    return { year: isNaN(yr) ? 2026 : yr, monthIdx: mIdx };
+  }, [selectedMonth]);
+
+  // Master Store List: 58 Nama Toko, Sales & Trainer mengikuti LIST_NAMA_TOKO_ADA_BA.pdf;
+  // Nama BA & Value Sell Out ditarik real-time dari Google Sheet yang terhubung
+  const allMasterStores = useMemo(() => {
+    return resolveWeeklyBaStores(sellOutSourceRecords, {
+      googleSheetOnly: isLiveExternalData,
+      masterAdaBaOnly: true,
+      includeStoresWithoutBa: true,
+      targetYear: activePeriodYear,
+      targetMonthIdx: activePeriodMonthIdx,
+      fallbackRecords: scopedSourceRecords,
+      customStoresOverride: storesList,
+      deletedStoreNamesOverride: [],
+    });
+  }, [
+    sellOutSourceRecords,
+    scopedSourceRecords,
+    isLiveExternalData,
+    activePeriodYear,
+    activePeriodMonthIdx,
+    storesList,
+  ]);
+
+  // Semua 58 toko aktif PDF ADA BA yang belum dihapus user (sebelum filter Sales / Trainer lokal)
+  const allLiveNonDeletedStores = useMemo(() => {
+    const deletedSet = new Set(deletedStoreNames.map((n) => n.trim().toLowerCase()));
+    return allMasterStores.filter((s) => {
+      const sLower = s.storeName.trim().toLowerCase();
+      if (deletedSet.has(sLower)) return false;
+      return true;
+    });
+  }, [allMasterStores, deletedStoreNames]);
+
+  // Extract distinct sales reps directly from the active PDF ADA BA master stores
   const availableSales = useMemo(() => {
     const set = new Set<string>();
-    storesList.forEach((s) => {
-      if (s.salesName && s.salesName !== 'OPERASIONAL') set.add(s.salesName.trim());
-    });
-    sellOutSourceRecords.forEach((r) => {
-      if (r.SALES && r.SALES !== '-' && r.SALES !== 'ALL') set.add(r.SALES.trim());
+    allLiveNonDeletedStores.forEach((s) => {
+      if (s.salesName && s.salesName !== 'OPERASIONAL' && s.salesName !== '-') {
+        set.add(s.salesName.trim().toUpperCase());
+      }
     });
     return Array.from(set).sort();
-  }, [storesList, sellOutSourceRecords]);
+  }, [allLiveNonDeletedStores]);
 
-  // Master Store List (gabungan default stores, custom added stores, dan stores dari sheets Sell Out)
-  const allMasterStores = useMemo(() => {
-    const map = new Map<string, WeeklyStoreConfig>();
-    const renamedSourceNames = new Set<string>();
-    storesList.forEach((s) => {
-      if (s.sourceStoreName) {
-        renamedSourceNames.add(s.sourceStoreName.trim().toLowerCase());
-      }
+  const salesStoreCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    allLiveNonDeletedStores.forEach((s) => {
+      const key = (s.salesName || '').trim().toUpperCase();
+      if (!key || key === 'OPERASIONAL' || key === '-') return;
+      counts.set(key, (counts.get(key) || 0) + 1);
     });
-    DEFAULT_WEEKLY_STORES.forEach((s) => {
-      const sLower = s.storeName.trim().toLowerCase();
-      if (!renamedSourceNames.has(sLower) && !isStoreExcludedFromIlhamsyah(s.salesName, s.storeName)) {
-        map.set(sLower, s);
-      }
-    });
-    storesList.forEach((s) => {
-      if (!isStoreExcludedFromIlhamsyah(s.salesName, s.storeName)) {
-        map.set(s.storeName.trim().toLowerCase(), s);
-      }
-    });
-    sellOutSourceRecords.forEach((r) => {
-      if (!r.NAMA_STORE) return;
-      if (isStoreExcludedFromIlhamsyah(r.SALES, r.NAMA_STORE)) return;
-      const key = r.NAMA_STORE.trim().toLowerCase();
-      if (!map.has(key) && !renamedSourceNames.has(key)) {
-        map.set(key, {
-          id: `gs-store-${key.replace(/\s+/g, '-')}`,
-          storeName: r.NAMA_STORE.trim(),
-          baName: r.BA && r.BA !== '-' ? r.BA.trim() : 'BA COUNTER',
-          salesName: r.SALES || 'SALES UMUM',
-          trainerName: 'ARA',
-          coverArea: r.COVER_AREA || 'AREA BARU',
-          region: r.REGION || 'PEKAN BARU',
-          targetMonthly: 45000000,
-        });
-      }
-    });
-    return Array.from(map.values());
-  }, [storesList, sellOutSourceRecords]);
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [allLiveNonDeletedStores]);
 
-  // Active stores filtered by Sales Coveran and Trainer, synchronized with Google Sheets Sell Out data
+  const availableTrainers = useMemo(() => {
+    const set = new Set<string>(['ARA', 'RATIH', 'ONLINE']);
+    allLiveNonDeletedStores.forEach((s) => {
+      const tr = (s.trainerName || '').trim().toUpperCase();
+      if (tr && tr !== '-') set.add(tr);
+    });
+    return Array.from(set).sort();
+  }, [allLiveNonDeletedStores]);
+
+  // Active stores filtered by Sales Coveran, Trainer, and Global Filters (with Kelola Target BA+Lavojoy applied)
   const activeStoresList = useMemo(() => {
-    const deletedSet = new Set(deletedStoreNames.map((n) => n.trim().toLowerCase()));
-
-    // Exclude any deleted stores and excluded ilhamsyah stores from active list
-    let list = storesList.filter(
-      (s) => !deletedSet.has(s.storeName.trim().toLowerCase()) && !isStoreExcludedFromIlhamsyah(s.salesName, s.storeName)
-    );
-
-    // Priority sync: if Sell Out records from Google Sheet have a matching store with a live BA name, apply it ONLY if user hasn't customized BA
-    const sheetBaByStore: Record<string, string> = {};
-    sellOutSourceRecords.forEach((r) => {
-      if (r.NAMA_STORE && r.BA && r.BA !== '-' && r.BA.toUpperCase() !== 'NON BA' && r.BA.toUpperCase() !== 'STANDBY') {
-        sheetBaByStore[r.NAMA_STORE.trim().toLowerCase()] = r.BA.trim();
-      }
-    });
-
-    list = list.map((s) => {
-      if (s.isBaCustom) return s;
-      const liveBa = sheetBaByStore[s.storeName.trim().toLowerCase()];
-      if (liveBa) {
-        return { ...s, baName: liveBa };
-      }
-      return s;
-    });
-
-    // Auto-sync additional stores from connected Google Sheet (Sell Out records only) if present and NOT deleted or renamed
-    const existingNames = new Set<string>();
-    list.forEach((s) => {
-      existingNames.add(s.storeName.trim().toLowerCase());
-      if (s.sourceStoreName) {
-        existingNames.add(s.sourceStoreName.trim().toLowerCase());
-      }
-    });
-    const extraStores: WeeklyStoreConfig[] = [];
-
-    sellOutSourceRecords.forEach((r) => {
-      if (!r.NAMA_STORE) return;
-      // Jangan masukkan toko yang dikecualikan dari ILHAMSYAH
-      if (isStoreExcludedFromIlhamsyah(r.SALES, r.NAMA_STORE)) return;
-
-      const sLower = r.NAMA_STORE.trim().toLowerCase();
-      // JIKA TOKO DIHAPUS/DIKURANGI OLEH PENGGUNA, JANGAN DITAMBAHKAN LAGI!
-      if (deletedSet.has(sLower)) return;
-
-      if (!existingNames.has(sLower)) {
-        existingNames.add(sLower);
-        extraStores.push({
-          id: `gs-store-${sLower.replace(/\s+/g, '-')}`,
-          storeName: r.NAMA_STORE.trim(),
-          baName: r.BA && r.BA !== '-' ? r.BA.trim() : 'BA COUNTER',
-          salesName: r.SALES || 'SALES UMUM',
-          trainerName: 'ARA',
-          coverArea: r.COVER_AREA || 'AREA BARU',
-          region: r.REGION || 'PEKAN BARU',
-          targetMonthly: 45000000,
-        });
-      }
-    });
-
-    if (extraStores.length > 0) {
-      list = [...list, ...extraStores];
-    }
-
-    // Apply per-month BA target overrides from Pusat Kelola Target
-    list = list.map((s) => {
+    let list = allLiveNonDeletedStores.map((s) => {
       let syncedTarget = getExplicitBaTotalTargetOverride(s.storeName, selectedMonth, s.baName);
       if (syncedTarget === undefined && s.sourceStoreName) {
         syncedTarget = getExplicitBaTotalTargetOverride(s.sourceStoreName, selectedMonth, s.baName);
@@ -343,10 +371,21 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       );
     }
 
-    // Filter by Global Store Name if selected
+    // Filter by Global Store Name if selected (4-tier normalized matching)
     if (filters.NAMA_STORE && filters.NAMA_STORE !== 'ALL') {
-      const st = filters.NAMA_STORE.toUpperCase();
-      list = list.filter((s) => (s.storeName || '').toUpperCase() === st);
+      const st = filters.NAMA_STORE.trim().replace(/\s+/g, ' ').toUpperCase();
+      const stAlnum = normalizeStoreAlnum(filters.NAMA_STORE);
+      const stNoPrefix = normStoreNoPrefixKey(filters.NAMA_STORE);
+      const stKosmetik = normStoreKosmetikKey(filters.NAMA_STORE);
+      list = list.filter((s) => {
+        const name = s.storeName || '';
+        return (
+          name.trim().replace(/\s+/g, ' ').toUpperCase() === st ||
+          (stAlnum && normalizeStoreAlnum(name) === stAlnum) ||
+          (stNoPrefix && normStoreNoPrefixKey(name) === stNoPrefix) ||
+          (stKosmetik && normStoreKosmetikKey(name) === stKosmetik)
+        );
+      });
     }
 
     // Filter by Global Search Query if present
@@ -364,10 +403,20 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     }
 
     return list;
-  }, [storesList, deletedStoreNames, sellOutSourceRecords, selectedSales, selectedTrainer, filters.REGION, filters.NAMA_STORE, filters.searchQuery, selectedMonth, targetSyncVersion]);
+  }, [
+    allLiveNonDeletedStores,
+    selectedSales,
+    selectedTrainer,
+    filters.REGION,
+    filters.NAMA_STORE,
+    filters.searchQuery,
+    selectedMonth,
+    targetSyncVersion,
+  ]);
 
-  // Custom Daily Sell Out Overrides (Key: `${storeName}_${dateKey}`)
+  // Custom Daily Sell Out Overrides (Key: `${storeName}_${dateKey}`) — disabled when live Google Sheet / CSV is connected
   const [customDailyActuals, setCustomDailyActuals] = useState<Record<string, number>>(() => {
+    if (isLiveExternalData) return {};
     try {
       const raw = localStorage.getItem(STORAGE_KEY_WEEKLY_ACTUALS);
       if (raw) return JSON.parse(raw);
@@ -377,8 +426,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     return {};
   });
 
-  // Custom Performa BA Overrides (Key: storeName -> % kontribusi)
+  // Custom Performa BA Overrides (Key: storeName -> % kontribusi) — disabled when live Google Sheet / CSV is connected
   const [customPerformaBa, setCustomPerformaBa] = useState<Record<string, number>>(() => {
+    if (isLiveExternalData) return {};
     try {
       const raw = localStorage.getItem(STORAGE_KEY_WEEKLY_PERFORMA);
       if (raw) return JSON.parse(raw);
@@ -388,8 +438,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     return {};
   });
 
-  // Custom Cumulative Overrides (Key: storeName -> nominal)
+  // Custom Cumulative Overrides (Key: storeName -> nominal) — disabled when live Google Sheet / CSV is connected
   const [customCumulative, setCustomCumulative] = useState<Record<string, number>>(() => {
+    if (isLiveExternalData) return {};
     try {
       const raw = localStorage.getItem(STORAGE_KEY_WEEKLY_CUMULATIVE);
       if (raw) return JSON.parse(raw);
@@ -398,6 +449,21 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     }
     return {};
   });
+
+  // Saat terhubung ke Google Sheet / CSV, bersihkan override nilai manual lama agar 100% real-time dari Sheet
+  useEffect(() => {
+    if (!isLiveExternalData) return;
+    setCustomDailyActuals({});
+    setCustomPerformaBa({});
+    setCustomCumulative({});
+    try {
+      localStorage.removeItem(STORAGE_KEY_WEEKLY_ACTUALS);
+      localStorage.removeItem(STORAGE_KEY_WEEKLY_PERFORMA);
+      localStorage.removeItem(STORAGE_KEY_WEEKLY_CUMULATIVE);
+    } catch {
+      // ignore
+    }
+  }, [isLiveExternalData]);
 
   // Persen Target State (Default 100% per user request: di Week 2 dirubah dari 48% jadi 100%)
   const [customPersenTarget, setCustomPersenTarget] = useState<number | null>(() => {
@@ -538,54 +604,55 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
   };
 
   const parseRecordDateParts = (r: TransactionRecord): { rYear: number; rMonth: number; rDay: number } | null => {
-    if (!r.TANGGAL) return null;
-    let rYear = r.TAHUN || 2026;
-    const expectedMonth = MONTH_NAMES.indexOf((r.BULAN || '').trim().toUpperCase()) + 1;
-    let rMonth = expectedMonth > 0 ? expectedMonth : monthIdx + 1;
-    let rDay = 1;
-
-    const trimmedDate = r.TANGGAL.trim();
-    const parts = trimmedDate.split(/[-/]/);
-    if (parts.length === 3) {
-      if (parts[0].length === 4) {
-        rYear = parseInt(parts[0], 10);
-        rMonth = parseInt(parts[1], 10);
-        rDay = parseInt(parts[2], 10);
-      } else {
-        const p0 = parseInt(parts[0], 10);
-        const p1 = parseInt(parts[1], 10);
-        const p2 = parseInt(parts[2], 10);
-        if (p2 > 1000) {
-          rYear = p2;
-          if (expectedMonth > 0) {
-            if (p0 === expectedMonth && p1 >= 1 && p1 <= 31) {
-              rMonth = p0;
-              rDay = p1;
-            } else if (p1 === expectedMonth && p0 >= 1 && p0 <= 31) {
-              rDay = p0;
-              rMonth = p1;
-            } else if (p0 <= 12 && p1 <= 31) {
-              rMonth = p0;
-              rDay = p1;
-            } else {
-              rDay = p0;
-              rMonth = p1;
-            }
-          } else if (p0 <= 12 && p1 <= 31) {
-            rMonth = p0;
-            rDay = p1;
-          } else {
-            rDay = p0;
-            rMonth = p1;
-          }
-        }
-      }
-      return { rYear, rMonth, rDay };
-    }
-    return null;
+    const dt = parseTransactionDate(r);
+    if (!dt || isNaN(dt.getTime())) return null;
+    return {
+      rYear: dt.getFullYear(),
+      rMonth: dt.getMonth() + 1,
+      rDay: dt.getDate(),
+    };
   };
 
-  // Transaction Map for fast lookup by store & date (STRICTLY SELL OUT ONLY from connected Google Sheet)
+  // Canonical 4-tier store matcher: maps every Google Sheet store spelling variant onto its PDF ADA BA store key
+  const canonicalStoreMatcher = useMemo(() => {
+    const byExact = new Map<string, string>();
+    const byAlnum = new Map<string, string>();
+    const byNoPrefix = new Map<string, string>();
+    const byKosmetik = new Map<string, string>();
+
+    const register = (alias: string | undefined, canonicalKey: string) => {
+      if (!alias) return;
+      const exact = alias.trim().replace(/\s+/g, ' ').toUpperCase();
+      const alnum = normalizeStoreAlnum(alias);
+      const noPrefix = normStoreNoPrefixKey(alias);
+      const kosmetik = normStoreKosmetikKey(alias);
+      if (exact && !byExact.has(exact)) byExact.set(exact, canonicalKey);
+      if (alnum && !byAlnum.has(alnum)) byAlnum.set(alnum, canonicalKey);
+      if (noPrefix && !byNoPrefix.has(noPrefix)) byNoPrefix.set(noPrefix, canonicalKey);
+      if (kosmetik && !byKosmetik.has(kosmetik)) byKosmetik.set(kosmetik, canonicalKey);
+    };
+
+    for (const s of allLiveNonDeletedStores) {
+      const canonicalKey = s.storeName.trim().toLowerCase();
+      register(s.storeName, canonicalKey);
+      if (s.sourceStoreName) register(s.sourceStoreName, canonicalKey);
+    }
+
+    return (rawName: string): string | undefined => {
+      const exact = rawName.trim().replace(/\s+/g, ' ').toUpperCase();
+      if (byExact.has(exact)) return byExact.get(exact);
+      const alnum = normalizeStoreAlnum(rawName);
+      if (alnum && byAlnum.has(alnum)) return byAlnum.get(alnum);
+      const noPrefix = normStoreNoPrefixKey(rawName);
+      if (noPrefix && byNoPrefix.has(noPrefix)) return byNoPrefix.get(noPrefix);
+      const kosmetik = normStoreKosmetikKey(rawName);
+      if (kosmetik && byKosmetik.has(kosmetik)) return byKosmetik.get(kosmetik);
+      return undefined;
+    };
+  }, [allLiveNonDeletedStores]);
+
+  // Transaction Map for fast lookup by canonical store & date (STRICTLY SELL OUT ONLY from connected Google Sheet)
+  // Summing into canonical keys guarantees zero double-counting AND merges spelling variants of the same store cleanly.
   const transactionsMap = useMemo(() => {
     const map: Record<string, number> = {};
     for (const r of sellOutSourceRecords) {
@@ -595,59 +662,63 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       const { rYear, rMonth, rDay } = parsed;
 
       if (rYear === year && rMonth === monthIdx + 1) {
-        const val = r.VALUE || 0;
-        const sLower = r.NAMA_STORE.trim().toLowerCase();
-        const sNorm = normalizeStore(r.NAMA_STORE);
-
-        // Store by exact lowercase name + day
-        const keyExact = `${sLower}_${rDay}`;
-        map[keyExact] = (map[keyExact] || 0) + val;
-
-        // Store by normalized alphanumeric name + day
-        const keyNorm = `${sNorm}_${rDay}`;
-        map[keyNorm] = (map[keyNorm] || 0) + val;
-
-        // Store by formatted dateKey (YYYY-MM-DD)
+        const rawVal = Number(r.VALUE);
+        const val = Number.isFinite(rawVal) ? rawVal : 0;
         const dateKey = `${rYear}-${String(rMonth).padStart(2, '0')}-${String(rDay).padStart(2, '0')}`;
-        map[`date_${sLower}_${dateKey}`] = (map[`date_${sLower}_${dateKey}`] || 0) + val;
-        map[`date_${sNorm}_${dateKey}`] = (map[`date_${sNorm}_${dateKey}`] || 0) + val;
+        const canonicalKey = canonicalStoreMatcher(r.NAMA_STORE);
+
+        if (canonicalKey) {
+          const cDayKey = `canon_${canonicalKey}_${rDay}`;
+          const cDateKey = `date_canon_${canonicalKey}_${dateKey}`;
+          map[cDayKey] = (map[cDayKey] || 0) + val;
+          map[cDateKey] = (map[cDateKey] || 0) + val;
+        } else {
+          const sExact = r.NAMA_STORE.trim().replace(/\s+/g, ' ').toLowerCase();
+          const sNorm = normalizeStore(r.NAMA_STORE);
+          map[`exact_${sExact}_${rDay}`] = (map[`exact_${sExact}_${rDay}`] || 0) + val;
+          map[`date_exact_${sExact}_${dateKey}`] = (map[`date_exact_${sExact}_${dateKey}`] || 0) + val;
+          if (sNorm) {
+            map[`norm_${sNorm}_${rDay}`] = (map[`norm_${sNorm}_${rDay}`] || 0) + val;
+            map[`date_norm_${sNorm}_${dateKey}`] = (map[`date_norm_${sNorm}_${dateKey}`] || 0) + val;
+          }
+        }
       }
     }
     return map;
-  }, [sellOutSourceRecords, year, monthIdx]);
+  }, [sellOutSourceRecords, year, monthIdx, canonicalStoreMatcher]);
 
-  // Helper to get Sell Out on a specific day for a store (ONLY Google Sheet SELL OUT or manual edit; empty/0 if no data)
+  // Helper to get Sell Out on a specific day for a store (STRICTLY real-time Google Sheet SELL OUT when connected)
   const getDailySellOut = (store: WeeklyStoreConfig, dayNum: number, dateKey: string): number => {
-    // 1. Check custom user edit override
-    const overrideKey = `${store.storeName}_${dateKey}`;
-    if (customDailyActuals[overrideKey] !== undefined) {
-      return customDailyActuals[overrideKey];
-    }
-
-    // 2. Direct lookup in synced Google Sheet SELL OUT transaction records (by dateKey and by day)
-    const lookupStoreNames = [store.storeName];
-    if (store.sourceStoreName && store.sourceStoreName.trim().toUpperCase() !== store.storeName.trim().toUpperCase()) {
-      lookupStoreNames.push(store.sourceStoreName);
-    }
-
-    for (const sName of lookupStoreNames) {
-      const txKeyExact = `${sName.trim().toLowerCase()}_${dayNum}`;
-      const txKeyNorm = `${normalizeStore(sName)}_${dayNum}`;
-      const txDateExact = `date_${sName.trim().toLowerCase()}_${dateKey}`;
-      const txDateNorm = `date_${normalizeStore(sName)}_${dateKey}`;
-
-      const sheetVal =
-        transactionsMap[txDateExact] ??
-        transactionsMap[txDateNorm] ??
-        transactionsMap[txKeyExact] ??
-        transactionsMap[txKeyNorm];
-
-      if (sheetVal !== undefined && sheetVal > 0) {
-        return sheetVal;
+    // 1. Check custom user edit override ONLY in sample simulation mode (never mask live Google Sheet values)
+    if (!isLiveExternalData) {
+      const overrideKey = `${store.storeName}_${dateKey}`;
+      if (customDailyActuals[overrideKey] !== undefined) {
+        return customDailyActuals[overrideKey];
       }
     }
 
-    // 3. Jika di tanggal tersebut tidak ada pencapaian Sell Out di Google Sheet, kosongkan (0)
+    // 2. Canonical 4-tier lookup in synced Google Sheet SELL OUT transaction records
+    const canonicalKey = store.storeName.trim().toLowerCase();
+    const canonVal =
+      transactionsMap[`date_canon_${canonicalKey}_${dateKey}`] ??
+      transactionsMap[`canon_${canonicalKey}_${dayNum}`];
+    if (canonVal !== undefined && canonVal > 0) {
+      return canonVal;
+    }
+
+    // 3. Fallback direct lookup (for any unmapped non-canonical rows)
+    const sExact = store.storeName.trim().replace(/\s+/g, ' ').toLowerCase();
+    const sNorm = normalizeStore(store.storeName);
+    const fallbackVal =
+      transactionsMap[`date_exact_${sExact}_${dateKey}`] ??
+      transactionsMap[`date_norm_${sNorm}_${dateKey}`] ??
+      transactionsMap[`exact_${sExact}_${dayNum}`] ??
+      transactionsMap[`norm_${sNorm}_${dayNum}`];
+    if (fallbackVal !== undefined && fallbackVal > 0) {
+      return fallbackVal;
+    }
+
+    // 4. Jika di tanggal tersebut tidak ada pencapaian Sell Out di Google Sheet, kosongkan (0)
     return 0;
   };
 
@@ -699,10 +770,10 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       storePercentages[s.storeName] = storeTargetMingguan > 0 ? (act / storeTargetMingguan) * 100 : 0;
     });
 
-    // 7. Peforma BA = Persentase Kontribusi Toko terhadap Total Penjualan Coveran Minggu Ini
+    // 7. Peforma BA = Persentase Kontribusi Toko terhadap Total Penjualan Coveran Minggu Ini (real-time dari Google Sheet saat terhubung)
     const storePerforma: Record<string, number> = {};
     activeStoresList.forEach((s) => {
-      if (customPerformaBa[s.storeName] !== undefined) {
+      if (!isLiveExternalData && customPerformaBa[s.storeName] !== undefined) {
         storePerforma[s.storeName] = customPerformaBa[s.storeName];
       } else {
         const act = storeWeeklyTotals[s.storeName] || 0;
@@ -723,8 +794,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       return sum;
     };
 
-    // Helper untuk mengecek nilai override kumulatif yang diedit pengguna
+    // Helper untuk mengecek nilai override kumulatif (nonaktif saat terhubung Google Sheet / CSV agar 100% real-time)
     const getCumulativeOverride = (storeName: string, week: string): number | undefined => {
+      if (isLiveExternalData) return undefined;
       const mPrefix = selectedMonth.trim().toUpperCase();
       const k1 = `${mPrefix}_${week}_${storeName}`;
       const k2 = `${week}_${storeName}`;
@@ -866,6 +938,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     customPerformaBa,
     customCumulative,
     customPersenTarget,
+    isLiveExternalData,
     selectedWeek,
     selectedMonth,
     transactionsMap,
@@ -1008,6 +1081,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     const resolvedSourceStoreName =
       editingStore.sourceStoreName || (isStoreRenamed ? oldStoreName : undefined);
 
+    const isBaExplicitlyChanged =
+      targetBaName.trim().toUpperCase() !== (editingStore.baName || '').trim().toUpperCase();
+
     let foundInList = false;
     const updated = storesList.map((s) => {
       if (s.id === editingStore.id || s.storeName.trim().toUpperCase() === oldStoreName.trim().toUpperCase()) {
@@ -1017,7 +1093,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
           storeName: targetStoreName,
           sourceStoreName: resolvedSourceStoreName || s.sourceStoreName,
           baName: targetBaName,
-          isBaCustom: true,
+          isBaCustom: isBaExplicitlyChanged ? true : s.isBaCustom,
           salesName: targetSalesName,
           trainerName: targetTrainerName,
           coverArea: targetCoverArea,
@@ -1034,7 +1110,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
         storeName: targetStoreName,
         sourceStoreName: resolvedSourceStoreName,
         baName: targetBaName,
-        isBaCustom: true,
+        isBaCustom: isBaExplicitlyChanged,
         salesName: targetSalesName,
         trainerName: targetTrainerName,
         coverArea: targetCoverArea,
@@ -1086,7 +1162,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       }
     }
 
-    if (editPerformaVal >= 0) {
+    if (!isLiveExternalData && editPerformaVal >= 0) {
       const newPerforma = { ...customPerformaBa, [targetStoreName]: editPerformaVal };
       if (isStoreRenamed) {
         delete newPerforma[oldStoreName];
@@ -1099,7 +1175,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       }
     }
 
-    if (editCumulativeVal >= 0) {
+    if (!isLiveExternalData && editCumulativeVal >= 0) {
       const newCum = { ...customCumulative };
       if (isStoreRenamed) {
         // Migrate any existing cumulative overrides from old store name
@@ -1178,6 +1254,11 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
   // Simpan Edit Pencapaian Kumulatif
   const handleSaveCumulativeModal = () => {
     if (!editingCumulativeModal) return;
+    if (isLiveExternalData) {
+      showToast('Value SELL OUT ditarik real-time dari Google Sheet — ubah di Google Sheet lalu klik Sync!');
+      setEditingCumulativeModal(null);
+      return;
+    }
     const { store, selectedWeekTab } = editingCumulativeModal;
     const val = Number(cumulativeInputVal);
     if (isNaN(val) || val < 0) {
@@ -1408,15 +1489,17 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
 
     setWorkingDeletedStores((prev) => prev.filter((n) => n.trim().toLowerCase() !== sLower));
 
-    // Ambil dari DEFAULT_WEEKLY_STORES jika belum ada di storesList
-    const def = DEFAULT_WEEKLY_STORES.find((s) => s.storeName.trim().toLowerCase() === sLower);
-    if (def && !storesList.some((s) => s.storeName.trim().toLowerCase() === sLower)) {
-      const updated = [...storesList, def];
-      setStoresList(updated);
-      try {
-        localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(updated));
-      } catch (e) {
-        console.warn(e);
+    // Ambil dari DEFAULT_WEEKLY_STORES hanya jika mode simulasi (sample)
+    if (!isLiveExternalData) {
+      const def = DEFAULT_WEEKLY_STORES.find((s) => s.storeName.trim().toLowerCase() === sLower);
+      if (def && !storesList.some((s) => s.storeName.trim().toLowerCase() === sLower)) {
+        const updated = [...storesList, def];
+        setStoresList(updated);
+        try {
+          localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(updated));
+        } catch (e) {
+          console.warn(e);
+        }
       }
     }
     showToast(`Kolom toko "${storeName}" berhasil dipulihkan kembali ke tabel!`);
@@ -1429,16 +1512,33 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     try {
       localStorage.removeItem(STORAGE_KEY_WEEKLY_DELETED_STORES);
     } catch (e) {}
-    setStoresList(DEFAULT_WEEKLY_STORES);
-    try {
-      localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(DEFAULT_WEEKLY_STORES));
-    } catch (e) {}
+    if (!isLiveExternalData) {
+      setStoresList(DEFAULT_WEEKLY_STORES);
+      try {
+        localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(DEFAULT_WEEKLY_STORES));
+      } catch (e) {}
+    } else {
+      const cleanedCustomOnly = storesList.filter((s) => s.id && s.id.startsWith('ws-custom-'));
+      setStoresList(cleanedCustomOnly);
+      try {
+        if (cleanedCustomOnly.length > 0) {
+          localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(cleanedCustomOnly));
+        } else {
+          localStorage.removeItem(STORAGE_KEY_WEEKLY_STORES);
+        }
+      } catch (e) {}
+    }
     showToast('Seluruh kolom toko berhasil dipulihkan!');
   };
 
   // Save Inline Edit Cell
   const handleSaveInlineCell = () => {
     if (!inlineEditCell) return;
+    if (isLiveExternalData) {
+      showToast('Value SELL OUT ditarik real-time dari Google Sheet — ubah di Google Sheet lalu klik Sync!');
+      setInlineEditCell(null);
+      return;
+    }
     const key = `${inlineEditCell.storeName}_${inlineEditCell.dateKey}`;
     const trimmed = inlineInputVal.trim();
     const updated = { ...customDailyActuals };
@@ -1476,8 +1576,8 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
     showToast('Tabel berhasil direset sesuai format gambar template default!');
   };
 
-  // Reset custom overrides to re-sync cleanly with Google Sheets
-  const handleResetToGoogleSheet = () => {
+  // Reset custom overrides to re-sync cleanly with live Google Sheet
+  const handleResetToGoogleSheet = async () => {
     setCustomDailyActuals({});
     setCustomPerformaBa({});
     setCustomCumulative({});
@@ -1485,10 +1585,25 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
       localStorage.removeItem(STORAGE_KEY_WEEKLY_ACTUALS);
       localStorage.removeItem(STORAGE_KEY_WEEKLY_PERFORMA);
       localStorage.removeItem(STORAGE_KEY_WEEKLY_CUMULATIVE);
+      if (isLiveExternalData) {
+        // Bersihkan cache config BA lama agar Nama BA & Value mengikuti Google Sheet terbaru
+        // sementara 58 Nama Toko, Sales & Trainer tetap mengikuti LIST_NAMA_TOKO_ADA_BA.pdf
+        const cleanedCustomOnly = storesList.filter((s) => s.id && s.id.startsWith('ws-custom-'));
+        setStoresList(cleanedCustomOnly);
+        if (cleanedCustomOnly.length > 0) {
+          localStorage.setItem(STORAGE_KEY_WEEKLY_STORES, JSON.stringify(cleanedCustomOnly));
+        } else {
+          localStorage.removeItem(STORAGE_KEY_WEEKLY_STORES);
+        }
+      }
     } catch (e) {
       console.warn(e);
     }
-    showToast('Data berhasil disinkronkan kembali dengan data Google Sheet!');
+    if (onSyncGoogleSheet && gasConfig?.webAppUrl && gasConfig.dataSourceType === 'google_sheet') {
+      await onSyncGoogleSheet(false);
+    } else {
+      showToast('Value Sell Out & BA disinkronkan dari Google Sheet (Toko mengikuti Master PDF ADA BA)!');
+    }
   };
 
   // Screenshot Feature using html2canvas with transform-reset and download safety
@@ -1703,12 +1818,15 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
               </span>
               <select
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => {
+                  hasManuallySelectedMonthRef.current = true;
+                  setSelectedMonth(e.target.value);
+                }}
                 className="font-extrabold text-blue-950 bg-white/80 px-2 py-0.5 rounded-md border border-blue-200 text-[11px] outline-none cursor-pointer"
                 title="Pilih Bulan Laporan & Target BA + Lavojoy"
               >
                 {MONTH_OPTIONS_2026.map((m) => {
-                  const val = `${m.bulanName} 2026`;
+                  const val = `${m.bulanName} ${activePeriodYear}`;
                   return (
                     <option key={m.key} value={val}>
                       {val}
@@ -1725,7 +1843,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   className="font-black text-blue-950 bg-white/80 px-2 py-0.5 rounded-md border border-blue-200 text-[11px] outline-none cursor-pointer"
                   title="Filter Coveran Sales"
                 >
-                  <option value="ALL">SEMUA SALES ({storesList.length} Toko)</option>
+                  <option value="ALL">SEMUA SALES ({allLiveNonDeletedStores.length} Toko)</option>
                   {availableSales.map((sales) => (
                     <option key={sales} value={sales}>
                       SALES: {sales}
@@ -1743,9 +1861,11 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                   title="Filter Trainer"
                 >
                   <option value="ALL">SEMUA</option>
-                  <option value="ARA">ARA</option>
-                  <option value="RATIH">RATIH</option>
-                  <option value="ONLINE">ONLINE</option>
+                  {availableTrainers.map((tr) => (
+                    <option key={tr} value={tr}>
+                      {tr}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -1807,18 +1927,35 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
             />
           </div>
 
-          {/* Google Sheets Sync Indicator */}
-          <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-300 px-2.5 py-1.5 rounded-xl text-emerald-800 text-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-[11px] font-bold">
-              Google Sheet Terhubung ({sellOutSourceRecords.length > 0 ? `${sellOutSourceRecords.length} data Sell Out` : 'Tidak ada data Sell Out'})
-            </span>
+          {/* Google Sheets Real-Time Sync Indicator & Manual Trigger */}
+          <div className="flex items-center gap-2">
+            {gasConfig?.dataSourceType === 'google_sheet' && gasConfig.webAppUrl ? (
+              <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-300 px-2.5 py-1.5 rounded-xl text-emerald-800 text-xs">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span className="text-[11px] font-bold">
+                  Master ADA BA ({allLiveNonDeletedStores.length} Toko) · Real-Time SELL OUT Google Sheet{gasConfig.lastSyncedAt ? ` · Sync ${gasConfig.lastSyncedAt}` : ''} ({sellOutSourceRecords.length} Baris)
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 px-2.5 py-1.5 rounded-xl text-amber-800 text-xs">
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span className="text-[11px] font-bold">
+                  {gasConfig?.dataSourceType === 'imported_csv'
+                    ? `Master ADA BA (${allLiveNonDeletedStores.length} Toko) · Hanya SELL OUT CSV (${sellOutSourceRecords.length} Baris)`
+                    : `Master ADA BA (${allLiveNonDeletedStores.length} Toko) · Mode Simulasi SELL OUT (${sellOutSourceRecords.length} Baris)`}
+                </span>
+              </div>
+            )}
+
             <button
-              onClick={handleResetToGoogleSheet}
-              className="p-1 hover:bg-emerald-100 rounded-md transition-colors text-emerald-700 ml-0.5 cursor-pointer"
-              title="Sinkronkan ulang ke data Google Sheet (reset override lokal)"
+              type="button"
+              disabled={isSyncingSheet}
+              onClick={() => void handleResetToGoogleSheet()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              title="Tarik ulang pencapaian Value Sell Out & Nama BA terbaru dari Google Sheet (Daftar toko mengikuti LIST_NAMA_TOKO_ADA_BA.pdf)"
             >
-              <RefreshCw className="w-3 h-3" />
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+              <span>{isSyncingSheet ? 'Menarik Sheet...' : 'Sync Google Sheet'}</span>
             </button>
           </div>
         </div>
@@ -1950,16 +2087,9 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            Semua Sales ({storesList.length})
+            Semua Sales ({allLiveNonDeletedStores.length})
           </button>
-          {[
-            { name: 'ALBERT FERNANDO', count: 13 },
-            { name: 'ILHAMSYAH', count: 20 },
-            { name: 'TIWI', count: 19 },
-            { name: 'ABDUL RAHIM', count: 8 },
-            { name: 'PARETO', count: 9 },
-            { name: 'LUAR KOTA', count: 11 },
-          ].map((s) => (
+          {salesStoreCounts.map((s) => (
             <button
               key={s.name}
               onClick={() => setSelectedSales(s.name)}
@@ -1984,7 +2114,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
         {/* Trainer Selector Pills */}
         <div className="flex items-center gap-1.5 text-xs bg-purple-50/60 border border-purple-200 px-2.5 py-1 rounded-xl">
           <span className="text-[10px] font-black uppercase text-purple-900">Trainer:</span>
-          {(['ALL', 'ARA', 'RATIH', 'ONLINE'] as const).map((t) => (
+          {(['ALL', ...availableTrainers] as const).map((t) => (
             <button
               key={t}
               onClick={() => setSelectedTrainer(t)}
@@ -2152,11 +2282,11 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                     <th
                       key={s.id}
                       onClick={() => handleOpenEditStore(s)}
-                      className="p-1 border-r border-slate-700 text-center uppercase cursor-pointer hover:bg-[#7a99cf] transition-colors min-w-[75px] group relative"
-                      title={`${s.storeName} • BA: ${s.baName} • Sales: ${s.salesName} • Trainer: ${s.trainerName} (Klik untuk edit)`}
+                      className="p-2 border-r border-slate-700 text-left uppercase cursor-pointer hover:bg-[#7a99cf] transition-colors min-w-[138px] max-w-[180px] align-top group relative"
+                      title={`${s.storeName} • BA: ${s.baName} • Sales: ${s.salesName} • Trainer: ${s.trainerName || '-'} (Klik untuk edit)`}
                     >
-                      <div className="flex items-start justify-between gap-0.5">
-                        <div className="font-black text-slate-950 leading-tight text-[8.5px] max-w-[105px] line-clamp-2 text-left" title={s.storeName}>
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="font-black text-slate-950 leading-snug text-[11px] whitespace-normal break-words text-left flex-1" title={s.storeName}>
                           {s.storeName}
                         </div>
                         <button
@@ -2168,14 +2298,14 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                           className="opacity-40 group-hover:opacity-100 hover:text-red-700 hover:bg-red-100/80 p-0.5 rounded cursor-pointer transition-all shrink-0"
                           title={`Hapus kolom toko ${s.storeName}`}
                         >
-                          <Trash2 className="w-2.5 h-2.5 text-red-700" />
+                          <Trash2 className="w-3 h-3 text-red-700" />
                         </button>
                       </div>
-                      <div className="text-[7.5px] font-bold text-slate-900 leading-tight opacity-95 mt-0.5 truncate max-w-[110px]">
+                      <div className="text-[9.5px] font-bold text-slate-900 leading-snug whitespace-normal break-words opacity-95 mt-1 text-left">
                         BA: {s.baName}
                       </div>
-                      <div className="text-[6.5px] font-semibold text-slate-700 leading-tight opacity-80 mt-0.5 truncate max-w-[110px]">
-                        {s.salesName} ({s.trainerName})
+                      <div className="text-[9px] font-semibold text-slate-800 leading-snug whitespace-normal break-words opacity-85 mt-0.5 text-left">
+                        {s.salesName} ({s.trainerName || '-'})
                       </div>
                     </th>
                   ))}
@@ -2215,11 +2345,23 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                             <td
                               key={s.id}
                               onDoubleClick={() => {
+                                if (isLiveExternalData) {
+                                  showToast('Value SELL OUT real-time dari Google Sheet (ubah langsung di Google Sheet lalu klik Sync).');
+                                  return;
+                                }
                                 setInlineEditCell({ storeName: s.storeName, dateKey: d.dateKey, currentVal: val });
                                 setInlineInputVal(val > 0 ? val.toString() : '');
                               }}
                               className="p-1 border-r border-slate-300 text-right hover:bg-indigo-50/60 cursor-pointer transition-colors"
-                              title={val > 0 ? 'Klik ganda untuk edit nilai' : 'Belum ada pencapaian Sell Out di Google Sheet (0) • Klik ganda untuk isi manual'}
+                              title={
+                                isLiveExternalData
+                                  ? val > 0
+                                    ? 'Value SELL OUT real-time dari Google Sheet'
+                                    : 'Belum ada transaksi SELL OUT di Google Sheet pada tanggal ini (0)'
+                                  : val > 0
+                                  ? 'Klik ganda untuk edit nilai'
+                                  : 'Belum ada pencapaian Sell Out (0) • Klik ganda untuk isi manual'
+                              }
                             >
                               <span className={val > 0 ? 'font-bold text-slate-900' : 'font-semibold text-slate-400'}>
                                 {val > 0 ? formatNumber(val) : '0'}
@@ -2465,7 +2607,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
               </div>
 
               {/* Vertical Bars */}
-              <div className="flex items-end justify-between gap-1 sm:gap-2 h-44 pt-6 px-1 overflow-x-auto">
+              <div className="flex items-start justify-between gap-2 pt-4 pb-2 px-1 overflow-x-auto">
                 {activeStoresList.map((s) => {
                   const performaVal = calculationData.storePerforma[s.storeName] || 0;
                   const maxVal = Math.max(...Object.values(calculationData.storePerforma), 30);
@@ -2475,24 +2617,24 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                     <div
                       key={s.id}
                       onClick={() => handleOpenEditStore(s)}
-                      className="flex-1 min-w-[55px] max-w-[85px] flex flex-col items-center justify-end h-full group cursor-pointer"
+                      className="flex-1 min-w-[105px] max-w-[145px] flex flex-col items-center group cursor-pointer"
                     >
                       {/* Percentage Label on Top of Bar */}
                       <span className="text-[11px] font-mono font-black text-slate-900 mb-1 group-hover:text-blue-600 transition-colors">
                         {performaVal}%
                       </span>
 
-                      {/* Bar Graphic */}
-                      <div className="w-full max-w-[42px] bg-slate-100 rounded-t-md h-full flex items-end">
+                      {/* Bar Graphic (fixed height so all bars share the same baseline) */}
+                      <div className="w-full max-w-[44px] h-36 bg-slate-100 rounded-t-md flex items-end">
                         <div
                           style={{ height: `${barHeightPct}%` }}
                           className="w-full bg-[#3b82f6] hover:bg-[#2563eb] rounded-t-md transition-all duration-300 shadow-2xs"
                         />
                       </div>
 
-                      {/* Store Name Below Bar */}
+                      {/* Store Name Below Bar (fully visible, no truncation) */}
                       <span
-                        className="text-[9px] font-bold text-slate-700 text-center leading-tight mt-2 line-clamp-2 uppercase group-hover:text-blue-700"
+                        className="text-[10px] font-bold text-slate-800 text-center leading-snug mt-2 whitespace-normal break-words uppercase w-full group-hover:text-blue-700"
                         title={s.storeName}
                       >
                         {s.storeName}
@@ -2548,7 +2690,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
               <div className="text-[11px] text-slate-600 flex flex-wrap gap-2 pt-1 border-t border-slate-200 mt-1">
                 <span>BA: <strong>{editingCumulativeModal.store.baName}</strong></span>
                 <span>•</span>
-                <span>Trainer: <strong>{editingCumulativeModal.store.trainerName}</strong></span>
+                <span>Trainer: <strong>{editingCumulativeModal.store.trainerName || '-'}</strong></span>
                 <span>•</span>
                 <span>Area: <strong>{editingCumulativeModal.store.coverArea}</strong></span>
               </div>
@@ -3693,7 +3835,7 @@ export const ReviewWeeklySellOutBa: React.FC<ReviewWeeklySellOutBaProps> = ({
                               </span>
                               <span>•</span>
                               <span className="text-blue-700 font-semibold bg-blue-50 px-1.5 py-0.2 rounded border border-blue-100">
-                                {s.salesName} ({s.trainerName})
+                                {s.salesName} ({s.trainerName || '-'})
                               </span>
                               <span>•</span>
                               <span className="font-mono text-slate-700 font-bold">

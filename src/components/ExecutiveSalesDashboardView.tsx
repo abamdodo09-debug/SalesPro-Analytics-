@@ -2,7 +2,6 @@ import React, {
   useMemo,
   useState,
   useEffect,
-  useTransition,
   useDeferredValue,
   useRef,
   useCallback,
@@ -19,6 +18,7 @@ import {
   KpiSalesScorecardItem,
   KpiTrainerScorecardItem,
   TimeframeMode,
+  GasConfig,
 } from '../types/dashboard';
 import {
   buildExecutiveCoreSnapshot,
@@ -77,6 +77,10 @@ import { AchieveQuartalDashboardPanel } from './ExecutiveDashboardQuartalPanel';
 import { ExecutiveDashboardReviewSkuPanel } from './ExecutiveDashboardReviewSkuPanel';
 import { ExecutiveDashboardNpdReportPanel } from './ExecutiveDashboardNpdReportPanel';
 import { ExecutiveDashboardSopPanel } from './ExecutiveDashboardSopPanel';
+import { ExecutiveDashboardPlanningPanel } from './ExecutiveDashboardPlanningPanel';
+const ReviewWeeklySellOutBa = React.lazy(() =>
+  import('./ReviewWeeklySellOutBa').then((m) => ({ default: m.ReviewWeeklySellOutBa }))
+);
 import {
   Camera,
   Loader2,
@@ -108,6 +112,8 @@ import {
   ClipboardList,
   Copy,
   BookCheck,
+  BellRing,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface ExecutiveSalesDashboardViewProps {
@@ -132,9 +138,11 @@ interface ExecutiveSalesDashboardViewProps {
   isFullScreen?: boolean;
   onToggleFullScreen?: () => void;
   isActive?: boolean;
-  onSyncGoogleSheet?: () => void;
+  onSyncGoogleSheet?: (silent?: boolean) => Promise<void> | void;
   isSyncingSheet?: boolean;
   dataSourceType?: 'sample' | 'google_sheet' | 'imported_csv';
+  gasConfig?: GasConfig;
+  initialLens?: SidebarLens;
 }
 
 let cachedKpiSalesItems: KpiSalesScorecardItem[] | null = null;
@@ -5083,12 +5091,16 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
   onSyncGoogleSheet,
   isSyncingSheet = false,
   dataSourceType = 'sample',
+  gasConfig,
+  initialLens,
 }) => {
-  // 2-tier lens state for instant 0ms sidebar button feedback
-  const [uiLens, setUiLens] = useState<SidebarLens>('overview');
-  const [activeLens, setActiveLens] = useState<SidebarLens>('overview');
-  const [visitedLenses, setVisitedLenses] = useState<Set<SidebarLens>>(() => new Set(['overview']));
-  const [isPendingLens, startLensTransition] = useTransition();
+  const [activeLens, setActiveLens] = useState<SidebarLens>(initialLens || 'overview');
+
+  useEffect(() => {
+    if (initialLens) {
+      setActiveLens(initialLens);
+    }
+  }, [initialLens]);
 
   // Periode Tanggal Filter (e.g. Tgl 1-10 OKTOBER vs NOVEMBER)
   const [dayPreset, setDayPreset] = useState<'ALL' | '1-10' | '1-15' | '1-20' | '11-20' | '21-31' | 'CUSTOM'>('ALL');
@@ -5137,16 +5149,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
   const [copyHdStatus, setCopyHdStatus] = useState<'idle' | 'copying' | 'copied' | 'downloaded' | 'error'>('idle');
 
   const handleSelectLens = useCallback((lens: SidebarLens) => {
-    setUiLens(lens);
-    startLensTransition(() => {
-      setVisitedLenses((prev) => {
-        if (prev.has(lens)) return prev;
-        const next = new Set(prev);
-        next.add(lens);
-        return next;
-      });
-      setActiveLens(lens);
-    });
+    setActiveLens(lens);
   }, []);
 
   const handleOpenTrendView = useCallback(() => {
@@ -5258,15 +5261,15 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     lensCache.quarterRawByQ = {};
   }
 
-  const needTrenBulanan = activeLens === 'tren_bulanan' || visitedLenses.has('tren_bulanan');
-  const needMarketShare = activeLens === 'market_share' || visitedLenses.has('market_share');
-  const needProductMix = activeLens === 'product_mix' || visitedLenses.has('product_mix');
-  const needReviewSku = activeLens === 'review_sku' || visitedLenses.has('review_sku');
-  const needChannelGrowth = activeLens === 'channel_growth' || visitedLenses.has('channel_growth');
-  const needPromoBa = activeLens === 'promo_ba' || visitedLenses.has('promo_ba');
-  const needFinanceBills = activeLens === 'finance_bills' || visitedLenses.has('finance_bills');
-  const needTargetsAlerts = activeLens === 'targets_alerts' || visitedLenses.has('targets_alerts');
-  const needAchieveQuartal = activeLens === 'achieve_quartal' || visitedLenses.has('achieve_quartal');
+  const needTrenBulanan = activeLens === 'tren_bulanan';
+  const needMarketShare = activeLens === 'market_share';
+  const needProductMix = activeLens === 'product_mix';
+  const needReviewSku = activeLens === 'review_sku';
+  const needChannelGrowth = activeLens === 'channel_growth';
+  const needPromoBa = activeLens === 'promo_ba';
+  const needFinanceBills = activeLens === 'finance_bills';
+  const needTargetsAlerts = activeLens === 'targets_alerts';
+  const needAchieveQuartal = activeLens === 'achieve_quartal';
 
   // Tren Pencapaian Bulanan & Rincian Data state & cached memo
   const [trendTimeframeMode, setTrendTimeframeMode] = useState<TimeframeMode>('bulanan');
@@ -5560,6 +5563,13 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
     let idx = 0;
     const runNext = () => {
       if (cancelled || idx >= tasks.length) return;
+      const nav = navigator as Navigator & {
+        scheduling?: { isInputPending?: () => boolean };
+      };
+      if (nav?.scheduling?.isInputPending?.()) {
+        timeoutHandle = setTimeout(scheduleNext, 350);
+        return;
+      }
       try {
         tasks[idx]();
       } catch {
@@ -5578,14 +5588,14 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
       };
       if (typeof win.requestIdleCallback === 'function') {
         idleHandle = win.requestIdleCallback(() => {
-          timeoutHandle = setTimeout(runNext, 90);
-        }, { timeout: 600 });
+          timeoutHandle = setTimeout(runNext, 220);
+        }, { timeout: 2500 });
       } else {
-        timeoutHandle = setTimeout(runNext, 140);
+        timeoutHandle = setTimeout(runNext, 280);
       }
     };
 
-    timeoutHandle = setTimeout(scheduleNext, 260);
+    timeoutHandle = setTimeout(scheduleNext, 800);
 
     return () => {
       cancelled = true;
@@ -5637,6 +5647,8 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
       { id: 'achieve_quartal', label: 'Achieve Quartal', icon: <Crown className="w-3.5 h-3.5" /> },
       { id: 'report_daily_npd', label: 'Report Daily NPD', icon: <ClipboardList className="w-3.5 h-3.5" /> },
       { id: 'sop', label: 'JOBDESK', icon: <BookCheck className="w-3.5 h-3.5" /> },
+      { id: 'weekly_ba', label: 'Weekly Sell Out BA', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
+      { id: 'planning', label: 'Planing & Pengingat', icon: <BellRing className="w-3.5 h-3.5" /> },
     ],
     []
   );
@@ -5708,7 +5720,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
         {/* LEFT DARK SIDEBAR */}
         <DashboardSidebar
           sidebarItems={sidebarItems}
-          uiLens={uiLens}
+          uiLens={activeLens}
           onSelectLens={handleSelectLens}
           selectedYear={snap.selectedYear}
           targetTotal={snap.targetTotal}
@@ -5737,7 +5749,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                         ? 'Tampilkan kembali semua menu navigasi SalesPro Analytics'
                         : 'Sembunyikan menu SalesPro Analytics agar Dashboard tampil penuh di layar'
                     }
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 border touch-manipulation ${
                       isFullScreen
                         ? 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/50 text-cyan-200 shadow-sm shadow-cyan-500/10'
                         : 'bg-[#162033] hover:bg-[#1E2B45] border-[#2C3E5E] text-slate-200'
@@ -5762,7 +5774,6 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                   </h1>
                   <p className="text-[11px] text-slate-400 mt-0.5 leading-tight">
                     Semua Data SalesPro Analytics Terintegrasi · Ringkasan Eksekutif {snap.selectedMonthLabel}
-                    {isPendingLens ? ' · Memuat...' : ''}
                   </p>
                 </div>
               </div>
@@ -6031,7 +6042,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                       key={preset.key}
                       type="button"
                       onClick={() => handleSelectDayPreset(preset.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer border whitespace-nowrap ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer border whitespace-nowrap touch-manipulation ${
                         active
                           ? 'bg-[#FF6B00] border-[#FF6B00] text-white shadow-sm shadow-orange-600/25'
                           : 'bg-[#0D121D] border-[#243147] text-slate-300 hover:text-white hover:border-[#3A4D6E]'
@@ -6083,7 +6094,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
                   type="button"
                   onClick={() => handleSelectDayPreset('ALL')}
                   title="Reset Filter Tanggal"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-extrabold cursor-pointer transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-extrabold cursor-pointer transition-colors touch-manipulation"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Reset Tgl</span>
@@ -6092,12 +6103,9 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
             </div>
           </div>
 
-          {/* ACTIVE LENS CONTENT (Visited panels stay mounted via CSS hidden + React.memo for 0ms re-switch) */}
-          {(activeLens === 'overview' || visitedLenses.has('overview')) && (
-            <div
-              className={activeLens === 'overview' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'overview' ? 'true' : undefined}
-            >
+          {/* ACTIVE LENS CONTENT (Render only active panel for O(1) lightweight DOM & fast switching) */}
+          {activeLens === 'overview' && (
+            <div className="flex-1 flex flex-col">
               <OverviewDashboardPanel
                 snap={snap}
                 onOpenTrendView={handleOpenTrendView}
@@ -6107,10 +6115,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needTrenBulanan && (
-            <div
-              className={activeLens === 'tren_bulanan' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'tren_bulanan' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <TrenBulananDashboardPanel
                 trendChartData={trendChartData}
                 trendTimeframeMode={trendTimeframeMode}
@@ -6124,11 +6129,8 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
             </div>
           )}
 
-          {(activeLens === 'regional' || visitedLenses.has('regional')) && (
-            <div
-              className={activeLens === 'regional' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'regional' ? 'true' : undefined}
-            >
+          {activeLens === 'regional' && (
+            <div className="flex-1 flex flex-col">
               <RegionalSalesPanel
                 sales={snap.targetMatrix.sales}
                 areas={snap.targetMatrix.areas}
@@ -6142,10 +6144,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needMarketShare && marketShareData && (
-            <div
-              className={activeLens === 'market_share' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'market_share' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <MarketShareDashboardPanel
                 marketShareData={marketShareData}
                 onOpenMarketShareMg={handleOpenMarketShareMg}
@@ -6154,10 +6153,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needProductMix && productMixData && (
-            <div
-              className={activeLens === 'product_mix' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'product_mix' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <ProductMixDashboardPanel
                 productMixData={productMixData}
                 onNavigateTab={onNavigateTab}
@@ -6166,10 +6162,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needReviewSku && reviewSkuData && (
-            <div
-              className={activeLens === 'review_sku' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'review_sku' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <ExecutiveDashboardReviewSkuPanel
                 reviewSkuData={reviewSkuData}
                 ketFilter={filters.KET}
@@ -6182,10 +6175,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needChannelGrowth && channelGrowthRows && (
-            <div
-              className={activeLens === 'channel_growth' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'channel_growth' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <ChannelGrowthDashboardPanel
                 channelGrowthRows={channelGrowthRows}
                 onNavigateTab={onNavigateTab}
@@ -6194,10 +6184,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needPromoBa && promoBaData && (
-            <div
-              className={activeLens === 'promo_ba' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'promo_ba' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <PromoBaDashboardPanel
                 promoBaData={promoBaData}
                 promoTotalActual={snap.promoTotalActual}
@@ -6214,10 +6201,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needFinanceBills && monthlyProfitHrSummary && (
-            <div
-              className={activeLens === 'finance_bills' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'finance_bills' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <FinanceBillsDashboardPanel
                 monthlyProfitHrSummary={monthlyProfitHrSummary}
                 profitSummary={snap.profitSummary}
@@ -6230,10 +6214,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needTargetsAlerts && targetsAlertsData && (
-            <div
-              className={activeLens === 'targets_alerts' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'targets_alerts' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <TargetsAlertsDashboardPanel
                 targetsAlertsData={targetsAlertsData}
                 targetGapSummary={snap.targetGapSummary}
@@ -6248,10 +6229,7 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
           )}
 
           {needAchieveQuartal && rawQuarterSummary && (
-            <div
-              className={activeLens === 'achieve_quartal' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'achieve_quartal' ? 'true' : undefined}
-            >
+            <div className="flex-1 flex flex-col">
               <AchieveQuartalDashboardPanel
                 rawQuarter={rawQuarterSummary}
                 filters={filters}
@@ -6264,11 +6242,8 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
             </div>
           )}
 
-          {(activeLens === 'kpi_sales' || visitedLenses.has('kpi_sales')) && (
-            <div
-              className={activeLens === 'kpi_sales' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'kpi_sales' ? 'true' : undefined}
-            >
+          {activeLens === 'kpi_sales' && (
+            <div className="flex-1 flex flex-col">
               <KpiSalesDashboardPanel
                 filters={filters}
                 selectedYear={snap.selectedYear}
@@ -6277,11 +6252,8 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
             </div>
           )}
 
-          {(activeLens === 'kpi_trainer' || visitedLenses.has('kpi_trainer')) && (
-            <div
-              className={activeLens === 'kpi_trainer' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'kpi_trainer' ? 'true' : undefined}
-            >
+          {activeLens === 'kpi_trainer' && (
+            <div className="flex-1 flex flex-col">
               <KpiTrainerDashboardPanel
                 filters={filters}
                 selectedYear={snap.selectedYear}
@@ -6290,21 +6262,42 @@ export const ExecutiveSalesDashboardView: React.FC<ExecutiveSalesDashboardViewPr
             </div>
           )}
 
-          {(activeLens === 'report_daily_npd' || visitedLenses.has('report_daily_npd')) && (
-            <div
-              className={activeLens === 'report_daily_npd' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'report_daily_npd' ? 'true' : undefined}
-            >
+          {activeLens === 'report_daily_npd' && (
+            <div className="flex-1 flex flex-col">
               <ExecutiveDashboardNpdReportPanel />
             </div>
           )}
 
-          {(activeLens === 'sop' || visitedLenses.has('sop')) && (
-            <div
-              className={activeLens === 'sop' ? 'flex-1 flex flex-col' : 'hidden'}
-              data-capture-hide={activeLens !== 'sop' ? 'true' : undefined}
-            >
+          {activeLens === 'sop' && (
+            <div className="flex-1 flex flex-col">
               <ExecutiveDashboardSopPanel />
+            </div>
+          )}
+
+          {activeLens === 'planning' && (
+            <div className="flex-1 flex flex-col">
+              <ExecutiveDashboardPlanningPanel />
+            </div>
+          )}
+
+          {activeLens === 'weekly_ba' && (
+            <div className="flex-1 flex flex-col bg-white rounded-2xl p-2 sm:p-3 text-slate-900 border border-slate-200 shadow-sm overflow-x-auto">
+              <React.Suspense
+                fallback={
+                  <div className="p-8 text-center text-xs font-semibold text-slate-500 animate-pulse">
+                    Memuat Weekly Sell Out BA...
+                  </div>
+                }
+              >
+                <ReviewWeeklySellOutBa
+                  records={filteredRecords}
+                  allRecords={allRecords}
+                  filters={filters}
+                  gasConfig={gasConfig}
+                  isSyncingSheet={isSyncingSheet}
+                  onSyncGoogleSheet={onSyncGoogleSheet}
+                />
+              </React.Suspense>
             </div>
           )}
 

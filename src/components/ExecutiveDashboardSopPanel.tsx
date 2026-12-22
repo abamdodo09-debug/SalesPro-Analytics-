@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -99,10 +99,11 @@ const SUB_MENU_TABS: Array<{
   },
 ];
 
-export const ExecutiveDashboardSopPanel: React.FC = () => {
+export const ExecutiveDashboardSopPanel: React.FC = React.memo(() => {
   const [sopState, setSopState] = useState<SopState>(() => loadSopState());
   const [activeSubMenu, setActiveSubMenu] = useState<SopCategory>('admin_support_marketing');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [frequencyFilter, setFrequencyFilter] = useState<FrequencyFilter>('all');
 
@@ -153,7 +154,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
   );
 
   const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return activeCategoryItems.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (frequencyFilter !== 'all' && item.frequency !== frequencyFilter) return false;
@@ -165,7 +166,7 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
         item.waktu.toLowerCase().includes(q)
       );
     });
-  }, [activeCategoryItems, frequencyFilter, searchQuery, statusFilter]);
+  }, [activeCategoryItems, frequencyFilter, deferredSearch, statusFilter]);
 
   const activeTabInfo =
     SUB_MENU_TABS.find((t) => t.id === activeSubMenu) || SUB_MENU_TABS[0];
@@ -1305,4 +1306,4 @@ export const ExecutiveDashboardSopPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

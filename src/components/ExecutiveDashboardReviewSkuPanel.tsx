@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ChevronDown,
@@ -56,14 +56,16 @@ export const ExecutiveDashboardReviewSkuPanel: React.FC<{
     );
     const [sortMode, setSortMode] = useState<DropSortMode>('value_drop');
     const [searchQuery, setSearchQuery] = useState<string>('');
-    const [rowLimit, setRowLimit] = useState<number>(0);
+    const deferredSearchQuery = useDeferredValue(searchQuery);
+    const [rowLimit, setRowLimit] = useState<number>(50);
 
     const [expandedTopKey, setExpandedTopKey] = useState<string | null>(null);
     const [expandedSkuKey, setExpandedSkuKey] = useState<string | null>(null);
 
     const [storeSearchQuery, setStoreSearchQuery] = useState<string>('');
+    const deferredStoreSearchQuery = useDeferredValue(storeSearchQuery);
     const [storeSortMode, setStoreSortMode] = useState<StoreSortMode>('value_drop');
-    const [storeRowLimit, setStoreRowLimit] = useState<number>(0);
+    const [storeRowLimit, setStoreRowLimit] = useState<number>(50);
     const [expandedStoreKey, setExpandedStoreKey] = useState<string | null>(null);
 
     useEffect(() => {
@@ -86,7 +88,7 @@ export const ExecutiveDashboardReviewSkuPanel: React.FC<{
     }, [focusMode, reviewSkuData]);
 
     const filteredAndSortedSkus = useMemo(() => {
-      const q = searchQuery.trim().toLowerCase();
+      const q = deferredSearchQuery.trim().toLowerCase();
       const filtered = q
         ? baseSkuList.filter(
             (item) =>
@@ -159,7 +161,7 @@ export const ExecutiveDashboardReviewSkuPanel: React.FC<{
       });
 
       return filtered;
-    }, [baseSkuList, focusMode, searchQuery, sortMode]);
+    }, [baseSkuList, focusMode, deferredSearchQuery, sortMode]);
 
     const visibleSkus = useMemo(() => {
       if (rowLimit <= 0) return filteredAndSortedSkus;
@@ -187,7 +189,7 @@ export const ExecutiveDashboardReviewSkuPanel: React.FC<{
     }, [focusMode, reviewSkuData]);
 
     const filteredAndSortedStores = useMemo(() => {
-      const q = storeSearchQuery.trim().toLowerCase();
+      const q = deferredStoreSearchQuery.trim().toLowerCase();
       const filtered = q
         ? baseStoreList.filter(
             (st) =>
@@ -248,7 +250,7 @@ export const ExecutiveDashboardReviewSkuPanel: React.FC<{
       });
 
       return filtered;
-    }, [baseStoreList, focusMode, storeSearchQuery, storeSortMode]);
+    }, [baseStoreList, focusMode, deferredStoreSearchQuery, storeSortMode]);
 
     const visibleStores = useMemo(() => {
       if (storeRowLimit <= 0) return filteredAndSortedStores;

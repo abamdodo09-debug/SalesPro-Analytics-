@@ -178,14 +178,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       badgeColor: 'bg-sky-100 text-sky-800 border-sky-200',
       subMenus: [
         {
-          id: 'weekly_ba',
-          label: 'Review Weekly Sell Out BA',
-          shortLabel: 'Weekly Sell Out BA',
-          description: 'Laporan mingguan toko coveran Sales & grafik performa BA',
-          icon: <FileSpreadsheet className="w-4 h-4 text-sky-600" />,
-          badge: 'Template Gambar',
-        },
-        {
           id: 'info_keaktifan',
           label: 'Info Keaktifan SDM & Toko',
           shortLabel: 'Info Keaktifan',
@@ -375,7 +367,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, []);
 
   return (
-    <header className="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-40 shadow-xs">
+    <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs">
       {/* Top Bar Zone: Brand wordmark - Contextual info - Primary Actions */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-4">
@@ -565,7 +557,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       }
                     }
                   }}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-extrabold text-xs transition-all cursor-pointer select-none shadow-2xs ${
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-extrabold text-xs transition-colors cursor-pointer select-none shadow-2xs touch-manipulation ${
                     isCatActive
                       ? `bg-gradient-to-r ${cat.activeColor} text-white shadow-md ring-2 ring-indigo-200/80`
                       : 'bg-slate-100/80 hover:bg-slate-200 text-slate-700 hover:text-slate-950 border border-slate-200/70'
@@ -671,7 +663,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 <button
                   key={sub.id}
                   onClick={() => onTabChange(sub.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-2xs ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs touch-manipulation ${
                     isSubActive
                       ? 'bg-slate-900 text-white shadow-xs ring-1 ring-slate-700'
                       : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'

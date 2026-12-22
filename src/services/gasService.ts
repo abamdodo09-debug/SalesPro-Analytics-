@@ -434,34 +434,78 @@ export function normalizeRawRow(raw: any, index: number): TransactionRecord {
     rawNew.toUpperCase() === 'TRUE' ||
     rawNew === '1';
 
+  const rawBa = String(
+    getVal(['BA', 'NAMA BA', 'NAMA_BA', 'BEAUTY ADVISOR', 'Beauty Advisor', 'BA NAME', 'BA_NAME', 'Ba']) || ''
+  ).trim();
+  const rawBaNumber = String(
+    getVal(['BA Number', 'BA_Number', 'BA NO', 'Ba Number']) || ''
+  ).trim();
+  const rawCoverArea = String(
+    getVal(['COVER AREA', 'COVER_AREA', 'Cover Area', 'AREA']) || ''
+  ).trim();
+  const rawSales = String(
+    getVal(['SALES', 'Sales', 'NAMA SALES', 'NAMA_SALES', 'Salesperson']) || ''
+  ).trim();
+  const rawSpv = String(
+    getVal(['SPV', 'Supervisor', 'NAMA SPV', 'NAMA_SPV']) || ''
+  ).trim();
+  const rawBrand = String(
+    getVal(['BRAND', 'Brand', 'MEREK']) || ''
+  ).trim();
+  const rawNoSku = String(
+    getVal(['NO SKU', 'NO_SKU', 'SKU NO', 'No Sku', 'ITEM_CODE']) || ''
+  ).trim();
+  const rawSpu = String(getVal(['SPU', 'Spu', 'SPU NAME']) || '').trim();
+  const rawSku = String(
+    getVal(['SKU', 'Sku', 'NAMA SKU', 'PRODUK', 'ITEM_NAME']) || ''
+  ).trim();
+  const rawStore = String(
+    getVal([
+      'NAMA STORE',
+      'NAMA_STORE',
+      'NAMA TOKO',
+      'NAMA_TOKO',
+      'STORE NAME',
+      'STORE_NAME',
+      'STORE',
+      'Store',
+      'OUTLET',
+      'OUTLET NAME',
+      'TOKO',
+      'CUSTOMER',
+      'NAMA CUSTOMER',
+    ]) || ''
+  ).trim();
+  const rawRegion = String(
+    getVal(['REGION', 'Region', 'WILAYAH', 'KOTA']) || ''
+  ).trim();
+
   return {
     id: raw.id || `row-${index + 1}`,
     TANGGAL: tanggal || '9/29/2026',
     BULAN: bulan || 'SEPTEMBER',
     TAHUN: isNaN(tahun) ? 2026 : tahun,
-    BA: String(getVal(['BA', 'Beauty Advisor', 'Ba']) || '-'),
-    BA_Number: String(getVal(['BA Number', 'BA_Number', 'BA NO', 'Ba Number']) || '-'),
-    COVER_AREA: String(getVal(['COVER AREA', 'COVER_AREA', 'Cover Area', 'AREA']) || 'AREA BARU'),
-    SALES: String(getVal(['SALES', 'Sales', 'NAMA SALES', 'Salesperson']) || 'ILHAMSYAH'),
-    SPV: String(getVal(['SPV', 'Supervisor', 'NAMA SPV']) || 'WIDODO'),
-    BRAND: String(getVal(['BRAND', 'Brand', 'MEREK']) || 'Y.O.U'),
-    NO_SKU: String(getVal(['NO SKU', 'NO_SKU', 'SKU NO', 'No Sku', 'ITEM_CODE']) || '18186'),
-    SPU: String(getVal(['SPU', 'Spu', 'SPU NAME']) || ''),
-    SKU: String(getVal(['SKU', 'Sku', 'NAMA SKU', 'PRODUK', 'ITEM_NAME']) || 'PRODUK COSMETIC'),
+    BA: rawBa || '-',
+    BA_Number: rawBaNumber || '-',
+    COVER_AREA: rawCoverArea || '-',
+    SALES: rawSales || '-',
+    SPV: rawSpv || '-',
+    BRAND: rawBrand || '-',
+    NO_SKU: rawNoSku || '-',
+    SPU: rawSpu,
+    SKU: rawSku || '-',
     PRODUK_FOCUS: isFocusDetected ? 'PRODUK FOKUS' : (rawFocus.toUpperCase() || 'REGULAR'),
     PRODUK_NEW: isNewDetected ? 'PRODUK NEW' : (rawNew.toUpperCase() || 'EXISTING'),
-    NAMA_STORE: String(getVal(['NAMA STORE', 'NAMA_STORE', 'STORE', 'Store', 'OUTLET', 'NAMA TOKO']) || 'TOKO ALANA BEAUTY'),
-    REGION: String(getVal(['REGION', 'Region', 'WILAYAH', 'KOTA']) || 'PEKAN BARU'),
+    NAMA_STORE: rawStore,
+    REGION: rawRegion || '-',
     KATEGORI: (() => {
       const explicitCat = String(getVal(['KATEGORI', 'Kategori', 'CATEGORY', 'Category']) || '').trim();
       if (explicitCat && explicitCat.toUpperCase() !== 'LAINNYA') return explicitCat;
-      const s = String(getVal(['SKU', 'Sku', 'NAMA SKU', 'PRODUK', 'ITEM_NAME']) || '');
-      const b = String(getVal(['BRAND', 'Brand', 'MEREK']) || '');
-      return detectCategoryFromSku(s, b);
+      return detectCategoryFromSku(rawSku, rawBrand);
     })(),
     QTY: qty,
     VALUE: value,
-    KET: String(getVal(['KET', 'Ket', 'KETERANGAN', 'STATUS']) || 'SELL IN').toUpperCase(),
+    KET: String(getVal(['KET', 'Ket', 'KETERANGAN', 'STATUS']) || 'SELL IN').trim().toUpperCase(),
     weekNumber,
     // Keep raw keys so any accessor finds them
     'PRODUK FOKUS': isFocusDetected ? 'PRODUK FOKUS' : '',
@@ -484,9 +528,13 @@ export async function fetchGoogleSheetData(webAppUrl: string): Promise<{ success
       };
     }
 
-    const response = await fetch(cleanUrl, {
+    const separator = cleanUrl.includes('?') ? '&' : '?';
+    const liveUrl = `${cleanUrl}${separator}_ts=${Date.now()}`;
+
+    const response = await fetch(liveUrl, {
       method: 'GET',
       redirect: 'follow',
+      cache: 'no-store',
       headers: {
         Accept: 'application/json',
       },

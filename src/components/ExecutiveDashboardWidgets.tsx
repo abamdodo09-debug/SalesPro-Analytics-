@@ -18,7 +18,9 @@ export type SidebarLens =
   | 'kpi_trainer'
   | 'achieve_quartal'
   | 'report_daily_npd'
-  | 'sop';
+  | 'sop'
+  | 'planning'
+  | 'weekly_ba';
 
 export function formatCompactIdr(val: number): string {
   if (!Number.isFinite(val)) return 'Rp 0';
@@ -423,7 +425,7 @@ export const DashboardSidebar: React.FC<{
             </div>
           </div>
 
-          <nav className="mt-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1.5 lg:pb-0 no-scrollbar">
+          <nav className="mt-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1.5 lg:pb-0 no-scrollbar scroll-smooth">
             {sidebarItems.map((item) => {
               const isActive = uiLens === item.id;
               return (
@@ -431,9 +433,9 @@ export const DashboardSidebar: React.FC<{
                   key={item.id}
                   type="button"
                   onClick={() => onSelectLens(item.id)}
-                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 text-left ${
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 text-left touch-manipulation ${
                     isActive
-                      ? 'bg-gradient-to-r from-[#FF6B00] to-[#F97316] text-white font-bold shadow-md shadow-orange-600/25'
+                      ? 'bg-[#FF6B00] text-white font-bold shadow-sm shadow-orange-600/25'
                       : 'text-slate-400 hover:text-slate-100 hover:bg-[#151D2E]'
                   }`}
                 >

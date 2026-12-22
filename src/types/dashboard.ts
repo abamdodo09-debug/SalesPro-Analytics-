@@ -256,6 +256,8 @@ export interface StoreSellInTargetItem {
   coverArea: string;
   region: string;
   salesName: string;
+  trainerName?: string;
+  statusBa?: 'ADA BA' | 'NON BA';
   spv: string;
   prior3MonthsTotalSellIn: number;
   prior3MonthsAvgSellIn: number;

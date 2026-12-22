@@ -22,10 +22,12 @@ import {
   Plus,
   Save,
   Copy,
+  RefreshCw,
 } from 'lucide-react';
 import {
   TransactionRecord,
   DashboardFilters,
+  GasConfig,
   AreaTargetItem,
   SpvTargetItem,
   SalesTargetItem,
@@ -90,6 +92,7 @@ import {
 import {
   DEFAULT_FOCUS_TARGET_PCS,
 } from '../services/focusProductService';
+import { normalizeStoreAlnum } from '../utils/weeklyBaRegistry';
 import {
   KEAKTIFAN_UPDATED_EVENT,
   loadKeaktifanCustomEntities,
@@ -105,6 +108,9 @@ interface TargetManagementViewProps {
   records: TransactionRecord[];
   allRecords?: TransactionRecord[];
   filters: DashboardFilters;
+  gasConfig?: GasConfig;
+  isSyncingSheet?: boolean;
+  onSyncGoogleSheet?: (silent?: boolean) => Promise<void> | void;
   onTargetUpdated?: () => void;
 }
 
@@ -112,6 +118,9 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
   records,
   allRecords,
   filters,
+  gasConfig,
+  isSyncingSheet = false,
+  onSyncGoogleSheet,
   onTargetUpdated,
 }) => {
   const sourceRecords = useMemo(() => {
@@ -294,7 +303,7 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
       const y = Number(filters.TAHUN);
       if (!isNaN(y) && y > 1900) return y;
     }
-    return 2026;
+    return 0;
   }, [filters.TAHUN]);
 
   const baYearFilter = useMemo(() => {
@@ -314,23 +323,43 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
   // Aggregate target matrix data respecting selectedMonth (using full sourceRecords)
   const matrixData = useMemo(() => {
     return aggregateTargetMatrix(sourceRecords, selectedMonth, {
-      selectedYear: effectiveYear,
+      selectedYear: effectiveYear > 0 ? effectiveYear : undefined,
       baYear: baYearFilter,
       baKetFilter: effectiveBaKet,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceRecords, selectedMonth, effectiveYear, baYearFilter, effectiveBaKet, refreshKey]);
 
-  // Store Sell In Matrix (Rumus otomatis % kontribusi 3 bulan sebelumnya x Target Sales + Manual Edit)
+  // Store Sell In Matrix (Nama Toko & BA real-time dari Google Sheet + rumus % kontribusi + edit manual)
   const storeSellInMatrix = useMemo(() => {
-    return computeStoreSellInMatrix(sourceRecords, selectedMonth);
+    return computeStoreSellInMatrix(sourceRecords, selectedMonth, effectiveYear > 0 ? effectiveYear : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceRecords, selectedMonth, refreshKey]);
+  }, [sourceRecords, selectedMonth, effectiveYear, refreshKey]);
 
   const allConfiguredStoreMatrix = useMemo(() => {
-    return selectedMonth === 'ALL' ? storeSellInMatrix : computeStoreSellInMatrix(sourceRecords, 'ALL');
+    return selectedMonth === 'ALL'
+      ? storeSellInMatrix
+      : computeStoreSellInMatrix(sourceRecords, 'ALL', effectiveYear > 0 ? effectiveYear : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceRecords, selectedMonth, storeSellInMatrix, refreshKey]);
+  }, [sourceRecords, selectedMonth, effectiveYear, storeSellInMatrix, refreshKey]);
+
+  // Auto-sync real-time saat membuka sub-tab Target Sell In Toko jika Google Sheet terhubung
+  const onSyncSheetRef = React.useRef(onSyncGoogleSheet);
+  onSyncSheetRef.current = onSyncGoogleSheet;
+  const lastSubTabSyncAtRef = React.useRef<number>(0);
+
+  useEffect(() => {
+    if (
+      subTab === 'store_sellin' &&
+      gasConfig?.webAppUrl &&
+      gasConfig.dataSourceType === 'google_sheet' &&
+      onSyncSheetRef.current &&
+      Date.now() - lastSubTabSyncAtRef.current > 8_000
+    ) {
+      lastSubTabSyncAtRef.current = Date.now();
+      void onSyncSheetRef.current(true);
+    }
+  }, [subTab, gasConfig?.webAppUrl, gasConfig?.dataSourceType]);
 
   // Automatic accumulation across ALL months that have configured targets
   const allConfiguredMatrix = useMemo(() => {
@@ -1174,8 +1203,10 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
       const storeSellInRows = storeSellInMatrix.stores.map((st, idx) => ({
         No: idx + 1,
         'Nama Toko': st.storeName,
+        'Status BA': st.statusBa || '-',
         'Beauty Advisor (BA)': st.baName,
         Sales: st.salesName,
+        Trainer: st.trainerName || '-',
         SPV: st.spv,
         Area: st.coverArea,
         'Sell In 3 Bln Sblm Total (IDR)': Math.round(st.prior3MonthsTotalSellIn),
@@ -1311,6 +1342,10 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
   }, [matrixData.trainers, effectiveSearch, statusFilter, filters.REGION]);
 
   const filteredStoreSellIns = useMemo(() => {
+    const targetStoreAlnum =
+      filters.NAMA_STORE && filters.NAMA_STORE !== 'ALL'
+        ? normalizeStoreAlnum(filters.NAMA_STORE)
+        : '';
     return storeSellInMatrix.stores.filter((st) => {
       if (filters.SALES && filters.SALES !== 'ALL' && st.salesName.toUpperCase() !== filters.SALES.toUpperCase()) {
         return false;
@@ -1323,13 +1358,17 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
         if (st.coverArea.toUpperCase() !== reg && st.region.toUpperCase() !== reg) return false;
       }
       if (filters.NAMA_STORE && filters.NAMA_STORE !== 'ALL') {
-        if (st.storeName.toUpperCase() !== filters.NAMA_STORE.toUpperCase()) return false;
+        const exactMatch = st.storeName.toUpperCase() === filters.NAMA_STORE.toUpperCase();
+        const alnumMatch = targetStoreAlnum && normalizeStoreAlnum(st.storeName) === targetStoreAlnum;
+        if (!exactMatch && !alnumMatch) return false;
       }
       const matchQ =
         !effectiveSearch ||
         st.storeName.toLowerCase().includes(effectiveSearch) ||
         st.baName.toLowerCase().includes(effectiveSearch) ||
         st.salesName.toLowerCase().includes(effectiveSearch) ||
+        (st.trainerName || '').toLowerCase().includes(effectiveSearch) ||
+        (st.statusBa || '').toLowerCase().includes(effectiveSearch) ||
         st.coverArea.toLowerCase().includes(effectiveSearch) ||
         st.region.toLowerCase().includes(effectiveSearch);
       const matchS = statusFilter === 'all' || st.status === statusFilter;
@@ -3015,18 +3054,47 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-sky-600" />
-                Setting Target Sell In Per Toko ({activeMonthLabel}) — Tersinkron ke Achieve Quartal
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Rumus otomatis: <strong>% Kontribusi Sell In Toko (Avg Sell In 3 Bulan Sebelumnya)</strong> ×{' '}
-                <strong>Target Sell In Sales yang Sudah Disetting</strong>. Dapat diedit manual per toko maupun basis targetnya, dan langsung menyinkronkan{' '}
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-sky-600" />
+                  Setting Target Sell In Per Toko ({activeMonthLabel}) — Tersinkron ke Achieve Quartal
+                </h3>
+                {gasConfig?.dataSourceType === 'google_sheet' && gasConfig.webAppUrl ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Google Sheet Real-Time{gasConfig.lastSyncedAt ? ` · Sync ${gasConfig.lastSyncedAt}` : ''}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                    {gasConfig?.dataSourceType === 'imported_csv'
+                      ? 'Sumber Data: CSV Terunggah'
+                      : 'Sumber Data: Simulasi (Sambungkan Google Sheet untuk Real-Time)'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                Daftar <strong>Nama Toko, Sales, Trainer &amp; Status BA</strong> mengikuti file master{' '}
+                <strong>LIST_NAMA_SALES_DAN_TRAINER.pdf ({storeSellInMatrix.stores.length} toko)</strong>, sedangkan seluruh{' '}
+                <strong>Value Sell In, Avg 3 Bln Sblm, Realisasi &amp; Nama BA</strong> ditarik langsung dari Google Sheet yang terhubung secara real-time. Rumus otomatis:{' '}
+                <strong>% Kontribusi Sell In Toko (Avg 3 Bln Sblm)</strong> × <strong>Target Sell In Sales</strong>, dan langsung menyinkronkan{' '}
                 <strong>Target Sell In</strong> pada menu <strong>Achieve Quartal</strong>.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onSyncGoogleSheet && (
+                <button
+                  type="button"
+                  disabled={isSyncingSheet}
+                  onClick={() => void onSyncGoogleSheet(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer transition-all whitespace-nowrap shrink-0"
+                  title="Tarik ulang data Nama Toko, BA, dan Sell In terbaru langsung dari Google Sheet"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingSheet ? 'Menarik Sheet...' : 'Sync Google Sheet'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -3213,13 +3281,23 @@ export const TargetManagementView: React.FC<TargetManagementViewProps> = ({
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={item.baName}>
+                          {item.statusBa && (
+                            <span
+                              className={`font-bold mr-1.5 ${
+                                item.statusBa === 'ADA BA' ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {item.statusBa}
+                            </span>
+                          )}
                           BA: <strong className="text-slate-700">{item.baName}</strong>
                         </div>
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-bold text-slate-800">{item.salesName}</div>
                         <div className="text-[10px] text-slate-500">
-                          {item.coverArea} • SPV {item.spv}
+                          {item.trainerName ? `Trainer ${item.trainerName} • ` : ''}
+                          {item.coverArea !== '-' ? `${item.coverArea} • ` : ''}SPV {item.spv}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600">

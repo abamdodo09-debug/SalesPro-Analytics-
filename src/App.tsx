@@ -94,9 +94,6 @@ const KpiSalesScorecard = React.lazy(() =>
 const KpiTrainerScorecard = React.lazy(() =>
   import('./components/KpiTrainerScorecard').then((m) => ({ default: m.KpiTrainerScorecard }))
 );
-const ReviewWeeklySellOutBa = React.lazy(() =>
-  import('./components/ReviewWeeklySellOutBa').then((m) => ({ default: m.ReviewWeeklySellOutBa }))
-);
 const BaPunishmentView = React.lazy(() =>
   import('./components/BaPunishmentView').then((m) => ({ default: m.BaPunishmentView }))
 );
@@ -219,6 +216,10 @@ export default function App() {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState<boolean>(false);
   const isInitialMountRef = useRef(true);
   const loadedFromDbRef = useRef(false);
+  const isSyncingRef = useRef(false);
+  const lastLiveSyncAtRef = useRef<number>(0);
+  const gasConfigRef = useRef<GasConfig>(gasConfig);
+  gasConfigRef.current = gasConfig;
 
   useEffect(() => {
     const onTargetsUpdated = () => setTargetSyncVersion((v) => v + 1);
@@ -294,7 +295,7 @@ export default function App() {
     return getCascadingOptions(records, deferredFilters);
   }, [records, deferredFilters]);
 
-  const isExecutiveDashboard = activeTab === 'executive_dashboard';
+  const isExecutiveDashboard = activeTab === 'executive_dashboard' || activeTab === 'weekly_ba';
   const hasVisitedExecDashboardRef = useRef(false);
   if (isExecutiveDashboard) {
     hasVisitedExecDashboardRef.current = true;
@@ -412,32 +413,91 @@ export default function App() {
     return aggregateByDimension(filteredRecords, 'NAMA_STORE');
   }, [filteredRecords, isOverviewTab]);
 
-  // Live Sync with Google Apps Script
-  const handleSyncGas = useCallback(async () => {
-    if (!gasConfig.webAppUrl) {
-      setIsGasModalOpen(true);
+  // Live Sync with Google Apps Script (supports manual click & silent real-time sync)
+  const syncGasFromSheet = useCallback(
+    async (silent: boolean = false) => {
+      const currentGas = gasConfigRef.current;
+      if (!currentGas.webAppUrl) {
+        if (!silent) setIsGasModalOpen(true);
+        return;
+      }
+      if (isSyncingRef.current) return;
+
+      isSyncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        const result = await fetchGoogleSheetData(currentGas.webAppUrl);
+        if (result.success && result.data) {
+          lastLiveSyncAtRef.current = Date.now();
+          setRecords(result.data);
+          setGasConfig((prev) => ({
+            ...prev,
+            lastSyncedAt: new Date().toLocaleTimeString('id-ID'),
+            status: 'connected',
+            dataSourceType: 'google_sheet',
+            errorMessage: undefined,
+          }));
+          if (!silent) {
+            showToast(`Berhasil sinkronisasi! Memuat ${result.data.length} baris data dari Google Sheet.`);
+          }
+        } else if (!silent) {
+          showToast(result.message || 'Gagal sinkronisasi dari Google Apps Script', 'error');
+        }
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [showToast]
+  );
+
+  const handleSyncGas = useCallback(() => {
+    void syncGasFromSheet(false);
+  }, [syncGasFromSheet]);
+
+  // Real-time background sync ketika Google Sheet terhubung (startup, tab focus, dan polling tiap 30 detik)
+  useEffect(() => {
+    if (!gasConfig.webAppUrl || gasConfig.dataSourceType !== 'google_sheet') {
       return;
     }
 
-    setIsSyncing(true);
-    const result = await fetchGoogleSheetData(gasConfig.webAppUrl);
-
-    if (result.success && result.data) {
-      setRecords(result.data);
-      const updatedConfig: GasConfig = {
-        ...gasConfig,
-        lastSyncedAt: new Date().toLocaleTimeString('id-ID'),
-        status: 'connected',
-        dataSourceType: 'google_sheet',
-      };
-      setGasConfig(updatedConfig);
-      showToast(`Berhasil sinkronisasi! Memuat ${result.data.length} baris data dari Google Sheet.`);
-    } else {
-      showToast(result.message || 'Gagal sinkronisasi dari Google Apps Script', 'error');
+    // Tarik data terbaru segera saat terhubung / startup agar tidak menampilkan cache lama
+    if (Date.now() - lastLiveSyncAtRef.current > 10_000) {
+      void syncGasFromSheet(true);
     }
 
-    setIsSyncing(false);
-  }, [gasConfig, showToast]);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncGasFromSheet(true);
+      }
+    }, 30_000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastLiveSyncAtRef.current > 15_000) {
+        void syncGasFromSheet(true);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [gasConfig.webAppUrl, gasConfig.dataSourceType, syncGasFromSheet]);
+
+  // Tarik ulang data real-time setiap kali user membuka menu Kelola Target atau Weekly Sell Out BA jika terhubung Google Sheet
+  useEffect(() => {
+    if (
+      (activeTab === 'target_mgmt' || activeTab === 'weekly_ba') &&
+      gasConfigRef.current.webAppUrl &&
+      gasConfigRef.current.dataSourceType === 'google_sheet' &&
+      Date.now() - lastLiveSyncAtRef.current > 5_000
+    ) {
+      void syncGasFromSheet(true);
+    }
+  }, [activeTab, syncGasFromSheet]);
 
   // Add new transaction record
   const handleAddRecord = useCallback((newRecord: TransactionRecord) => {
@@ -595,12 +655,12 @@ export default function App() {
         className={
           hideSalesProMenus
             ? 'w-full min-h-screen p-0 grow'
-            : activeTab === 'executive_dashboard'
+            : isExecutiveDashboard
             ? 'max-w-[1680px] mx-auto px-2 sm:px-3 py-1.5 grow w-full'
             : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 grow w-full'
         }
       >
-        {activeTab !== 'executive_dashboard' && (
+        {!isExecutiveDashboard && (
           <>
             {/* Integrated Cascading Filter Bar */}
             <FilterBar
@@ -644,9 +704,11 @@ export default function App() {
               isFullScreen={isDashboardFullScreen}
               onToggleFullScreen={handleToggleDashboardFullScreen}
               isActive={isExecutiveDashboard}
-              onSyncGoogleSheet={handleSyncGas}
+              onSyncGoogleSheet={syncGasFromSheet}
               isSyncingSheet={isSyncing}
               dataSourceType={gasConfig.dataSourceType}
+              gasConfig={gasConfig}
+              initialLens={activeTab === 'weekly_ba' ? 'weekly_ba' : undefined}
             />
           </div>
         )}
@@ -1046,14 +1108,7 @@ export default function App() {
           <KpiTrainerScorecard filters={filters} />
         )}
 
-        {/* Tab: Review Weekly Sell Out BA (Cover Sales & Trainer) */}
-        {activeTab === 'weekly_ba' && (
-          <ReviewWeeklySellOutBa
-            records={filteredRecords}
-            allRecords={records}
-            filters={filters}
-          />
-        )}
+        {/* Tab: Review Weekly Sell Out BA dipindahkan ke dalam Dashboard (lens 'weekly_ba') */}
 
         {/* Tab: Kontribusi Toko BA vs Non-BA */}
         {activeTab === 'kontribusi_toko_ba' && (
@@ -1135,6 +1190,9 @@ export default function App() {
             records={filteredRecords}
             allRecords={records}
             filters={filters}
+            gasConfig={gasConfig}
+            isSyncingSheet={isSyncing}
+            onSyncGoogleSheet={syncGasFromSheet}
             onTargetUpdated={() => {
               showToast('Perubahan target berhasil disimpan dan disinkronkan ke seluruh menu!');
             }}

@@ -11,8 +11,9 @@ import {
   QuarterPeriodKey,
 } from '../types/dashboard';
 import { calculateSalesSalary } from '../utils/costCalculations';
-import { getTrainerForRecord } from '../utils/analytics';
+import { getTrainerForRecord, parseTransactionDate } from '../utils/analytics';
 import { normalizeStoreAlnum, resolveWeeklyBaStores } from '../utils/weeklyBaRegistry';
+import { MASTER_STORE_SALES_TRAINER_LIST } from '../data/masterStoreSalesTrainerDirectory';
 import {
   loadFocusOverrides,
   saveFocusOverrides,
@@ -23,6 +24,7 @@ import { getManualKaMgSellInBreakdown } from './manualKaMgStorage';
 import {
   extractActiveKeaktifanData,
   filterRecordsForKeaktifan,
+  isValidBaTransactionName,
   normalizeKeaktifanMonthUpper,
 } from './keaktifanDataService';
 
@@ -2815,16 +2817,33 @@ function getPrior3Months(targetYear: number, targetMonthIdx: number): Array<{ ye
   return list;
 }
 
+interface StoreBaStatEntry {
+  display: string;
+  weight: number;
+  latestTs: number;
+  seq: number;
+}
+
+interface StoreMetaSnapshot {
+  coverArea: string;
+  region: string;
+  spv: string;
+  ts: number;
+  seq: number;
+}
+
 interface ParsedStoreUniverse {
   stores: Map<
     string,
     {
+      masterNo: number;
       displayName: string;
-      baName: string;
-      coverArea: string;
-      region: string;
-      spv: string;
-      salesWeights: Map<string, number>;
+      trainerName: string;
+      statusBa: 'ADA BA' | 'NON BA';
+      baByYM: Map<string, Map<string, StoreBaStatEntry>>;
+      allBaStats: Map<string, StoreBaStatEntry>;
+      latestMeta: StoreMetaSnapshot;
+      metaByYM: Map<string, StoreMetaSnapshot>;
       primarySalesName: string;
       sellInByYM: Map<string, number>;
       totalSellInAllMonths: number;
@@ -2832,169 +2851,217 @@ interface ParsedStoreUniverse {
   >;
   salesNames: Set<string>;
   activeSellInYMs: Set<string>;
+  latestYear: number;
+}
+
+function getRecordTimestampForStoreSync(r: TransactionRecord, dt: { monthIndex: number; year: number } | null): number {
+  const parsed = parseTransactionDate(r);
+  if (parsed && !isNaN(parsed.getTime())) {
+    return parsed.getTime();
+  }
+  if (dt) {
+    return new Date(dt.year, dt.monthIndex, 1).getTime();
+  }
+  return 0;
+}
+
+function formatBaDisplayFromStats(statsMap: Map<string, StoreBaStatEntry> | undefined): string {
+  if (!statsMap || statsMap.size === 0) return '-';
+  const ordered = Array.from(statsMap.values()).sort(
+    (a, b) => b.latestTs - a.latestTs || b.seq - a.seq || b.weight - a.weight
+  );
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const item of ordered) {
+    const clean = item.display.trim().replace(/\s+/g, ' ');
+    const key = normalizeBaGroupKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    names.push(clean);
+  }
+  return names.length > 0 ? names.join(', ') : '-';
 }
 
 function buildStoreSellInUniverse(records: TransactionRecord[]): ParsedStoreUniverse {
-  const customBaProfiles = loadCustomBaProfiles();
-  const customProfileByStoreUpper = new Map<string, CustomBaProfile>();
-  const customProfileByBaUpper = new Map<string, CustomBaProfile>();
-
-  Object.values(customBaProfiles).forEach((p) => {
-    if (p.originalStoreName) {
-      customProfileByStoreUpper.set(normStoreExactKey(p.originalStoreName), p);
-    }
-    if (p.storeName) {
-      p.storeName.split(',').forEach((part) => {
-        const s = normStoreExactKey(part);
-        if (s) customProfileByStoreUpper.set(s, p);
-      });
-    }
-    const baUp = normalizeBaGroupKey(p.baName);
-    if (!isGenericBaPlaceholder(baUp)) {
-      customProfileByBaUpper.set(baUp, p);
-    }
-  });
-
   const stores: ParsedStoreUniverse['stores'] = new Map();
   const salesNames = new Set<string>();
   const activeSellInYMs = new Set<string>();
+  let latestYear = 0;
 
-  const ensureStore = (
-    rawDisplay: string,
-    area: string,
-    region: string,
-    spv: string,
-    baName: string,
-    salesName: string
-  ) => {
-    const cleanDisplay = rawDisplay.trim().replace(/\s+/g, ' ');
+  // 4-tier lookup strictly targeting the master store names from LIST_NAMA_SALES_DAN_TRAINER.pdf
+  const byExact = new Map<string, string>();
+  const byAlnum = new Map<string, string>();
+  const byNoPrefix = new Map<string, string>();
+  const byKosmetik = new Map<string, string>();
+
+  MASTER_STORE_SALES_TRAINER_LIST.forEach((m) => {
+    const cleanDisplay = m.storeName.trim().replace(/\s+/g, ' ');
     const normKey = normStoreExactKey(cleanDisplay);
-    if (!normKey || normKey === '-' || normKey === 'ALL' || normKey === 'UNKNOWN' || normKey === 'COUNTER TOKO') {
-      return null;
+    if (!normKey) return;
+    const cleanSales = (m.salesName || '').trim().toUpperCase() || 'UNKNOWN';
+    if (cleanSales && cleanSales !== 'UNKNOWN' && cleanSales !== '-') {
+      salesNames.add(cleanSales);
     }
-    if (!stores.has(normKey)) {
-      stores.set(normKey, {
-        displayName: cleanDisplay,
-        baName: '-',
-        coverArea: area && area !== '-' ? area : 'AREA BARU',
-        region: region && region !== '-' ? region : 'PEKAN BARU',
-        spv: spv && spv !== '-' ? spv : 'WIDODO',
-        salesWeights: new Map(),
-        primarySalesName: salesName && salesName !== '-' ? salesName.trim().toUpperCase() : 'UNKNOWN',
-        sellInByYM: new Map(),
-        totalSellInAllMonths: 0,
-      });
-    }
-    const entry = stores.get(normKey)!;
-    const cleanBaNorm = normalizeBaGroupKey(baName);
-    if (!isGenericBaPlaceholder(cleanBaNorm)) {
-      entry.baName = baName.trim().replace(/\s+/g, ' ');
-    }
-    if ((!entry.coverArea || entry.coverArea === 'AREA BARU') && area && area !== '-') {
-      entry.coverArea = area;
-    }
-    if ((!entry.region || entry.region === 'PEKAN BARU') && region && region !== '-') {
-      entry.region = region;
-    }
-    if ((!entry.spv || entry.spv === 'WIDODO') && spv && spv !== '-') {
-      entry.spv = spv;
-    }
-    return entry;
+
+    stores.set(normKey, {
+      masterNo: m.no,
+      displayName: cleanDisplay,
+      trainerName: (m.trainerName || '').trim(),
+      statusBa: m.statusBa,
+      baByYM: new Map(),
+      allBaStats: new Map(),
+      latestMeta: {
+        coverArea: '-',
+        region: '-',
+        spv: '-',
+        ts: -1,
+        seq: -1,
+      },
+      metaByYM: new Map(),
+      primarySalesName: cleanSales,
+      sellInByYM: new Map(),
+      totalSellInAllMonths: 0,
+    });
+
+    byExact.set(normKey, normKey);
+    const kAlnum = normalizeStoreAlnum(cleanDisplay);
+    if (kAlnum) byAlnum.set(kAlnum, normKey);
+    const kNoPrefix = normStoreNoPrefixKey(cleanDisplay);
+    if (kNoPrefix) byNoPrefix.set(kNoPrefix, normKey);
+    const kKosmetik = normStoreKosmetikKey(cleanDisplay);
+    if (kKosmetik) byKosmetik.set(kKosmetik, normKey);
+  });
+
+  const matchMasterStoreEntry = (rawStore: string) => {
+    const clean = rawStore.trim().replace(/\s+/g, ' ');
+    if (!clean) return undefined;
+    const k1 = normStoreExactKey(clean);
+    if (byExact.has(k1)) return stores.get(byExact.get(k1)!);
+    const k2 = normalizeStoreAlnum(clean);
+    if (k2 && byAlnum.has(k2)) return stores.get(byAlnum.get(k2)!);
+    const k3 = normStoreNoPrefixKey(clean);
+    if (k3 && byNoPrefix.has(k3)) return stores.get(byNoPrefix.get(k3)!);
+    const k4 = normStoreKosmetikKey(clean);
+    if (k4 && byKosmetik.has(k4)) return stores.get(byKosmetik.get(k4)!);
+    return undefined;
   };
 
-  records.forEach((r) => {
-    const rawSales = (r.SALES || 'UNKNOWN').trim().toUpperCase();
-    if (rawSales && rawSales !== 'UNKNOWN' && rawSales !== '-') {
-      salesNames.add(rawSales);
+  records.forEach((r, seq) => {
+    const dt = extractRecordMonthYearStrict(r);
+    if (dt && dt.year > latestYear) {
+      latestYear = dt.year;
+    }
+    const ymKey = dt ? `${dt.year}-${String(dt.monthIndex + 1).padStart(2, '0')}` : '';
+    const ketType = classifySellKetForStore(r.KET);
+    const val = Math.max(0, Number(r.VALUE) || 0);
+    if (ketType === 'SELL IN' && ymKey && val > 0) {
+      activeSellInYMs.add(ymKey);
     }
 
-    const rawStore = (r.NAMA_STORE || '').trim();
-    const storeProfileMatch = rawStore ? customProfileByStoreUpper.get(normStoreExactKey(rawStore)) : undefined;
-    const resolvedStore =
-      storeProfileMatch &&
-      storeProfileMatch.originalStoreName &&
-      normStoreExactKey(storeProfileMatch.originalStoreName) === normStoreExactKey(rawStore)
-        ? storeProfileMatch.storeName
-        : rawStore;
+    const rawStore = (r.NAMA_STORE || '').trim().replace(/\s+/g, ' ');
+    if (!rawStore) return;
 
-    const baProfileMatch = !storeProfileMatch ? customProfileByBaUpper.get(normalizeBaGroupKey(r.BA)) : undefined;
-    const resolvedBa = storeProfileMatch
-      ? storeProfileMatch.baName
-      : baProfileMatch
-      ? baProfileMatch.baName
-      : (r.BA || '');
-    const resolvedSales =
-      (storeProfileMatch?.salesName && storeProfileMatch.salesName !== '-' ? storeProfileMatch.salesName : '') ||
-      rawSales;
-    const resolvedArea =
-      (storeProfileMatch?.coverArea && storeProfileMatch.coverArea !== '-' ? storeProfileMatch.coverArea : '') ||
-      r.COVER_AREA ||
-      'AREA BARU';
-    const resolvedRegion =
-      (storeProfileMatch?.region && storeProfileMatch.region !== '-' ? storeProfileMatch.region : '') ||
-      r.REGION ||
-      'PEKAN BARU';
-    const resolvedSpv =
-      (storeProfileMatch?.spv && storeProfileMatch.spv !== '-' ? storeProfileMatch.spv : '') ||
-      r.SPV ||
-      'WIDODO';
-
-    const entry = ensureStore(resolvedStore, resolvedArea, resolvedRegion, resolvedSpv, resolvedBa, resolvedSales);
+    const entry = matchMasterStoreEntry(rawStore);
     if (!entry) return;
 
-    const ketType = classifySellKetForStore(r.KET);
-    const val = Math.max(0, r.VALUE || 0);
-    const salesUpper = resolvedSales.trim().toUpperCase();
-    if (salesUpper && salesUpper !== 'UNKNOWN' && salesUpper !== '-') {
-      const weightAdd = ketType === 'SELL IN' && val > 0 ? val : 1;
-      entry.salesWeights.set(salesUpper, (entry.salesWeights.get(salesUpper) || 0) + weightAdd);
+    const ts = getRecordTimestampForStoreSync(r, dt);
+    const qty = Math.max(0, Number(r.QTY) || 0);
+    const cleanArea = r.COVER_AREA && r.COVER_AREA !== '-' && r.COVER_AREA.toUpperCase() !== 'UNKNOWN' ? r.COVER_AREA.trim() : '-';
+    const cleanRegion = r.REGION && r.REGION !== '-' && r.REGION.toUpperCase() !== 'UNKNOWN' ? r.REGION.trim() : '-';
+    const cleanSpv = r.SPV && r.SPV !== '-' && r.SPV.toUpperCase() !== 'UNKNOWN' ? r.SPV.trim() : '-';
+
+    // Update latest metadata (Area/Region/SPV) from connected Google Sheet without altering PDF storeName or salesName
+    if (ts > entry.latestMeta.ts || (ts === entry.latestMeta.ts && seq >= entry.latestMeta.seq)) {
+      if (cleanArea !== '-') entry.latestMeta.coverArea = cleanArea;
+      if (cleanRegion !== '-') entry.latestMeta.region = cleanRegion;
+      if (cleanSpv !== '-') entry.latestMeta.spv = cleanSpv;
+      entry.latestMeta.ts = ts;
+      entry.latestMeta.seq = seq;
+    } else {
+      if (entry.latestMeta.coverArea === '-' && cleanArea !== '-') entry.latestMeta.coverArea = cleanArea;
+      if (entry.latestMeta.region === '-' && cleanRegion !== '-') entry.latestMeta.region = cleanRegion;
+      if (entry.latestMeta.spv === '-' && cleanSpv !== '-') entry.latestMeta.spv = cleanSpv;
     }
 
+    if (ymKey) {
+      const prevYmMeta = entry.metaByYM.get(ymKey);
+      if (!prevYmMeta) {
+        entry.metaByYM.set(ymKey, {
+          coverArea: cleanArea,
+          region: cleanRegion,
+          spv: cleanSpv,
+          ts,
+          seq,
+        });
+      } else if (ts > prevYmMeta.ts || (ts === prevYmMeta.ts && seq >= prevYmMeta.seq)) {
+        if (cleanArea !== '-') prevYmMeta.coverArea = cleanArea;
+        if (cleanRegion !== '-') prevYmMeta.region = cleanRegion;
+        if (cleanSpv !== '-') prevYmMeta.spv = cleanSpv;
+        prevYmMeta.ts = ts;
+        prevYmMeta.seq = seq;
+      }
+    }
+
+    // Track exact BA directly from connected Google Sheet (validating placeholder names)
+    const rawBa = (r.BA || '').trim().replace(/\s+/g, ' ');
+    if (isValidBaTransactionName(rawBa, rawStore)) {
+      const baNorm = normalizeBaGroupKey(rawBa);
+      const baWeight = val > 0 ? val : qty > 0 ? qty : 1;
+
+      const prevGlobalBa = entry.allBaStats.get(baNorm);
+      if (!prevGlobalBa) {
+        entry.allBaStats.set(baNorm, {
+          display: rawBa,
+          weight: baWeight,
+          latestTs: ts,
+          seq,
+        });
+      } else {
+        prevGlobalBa.weight += baWeight;
+        if (ts > prevGlobalBa.latestTs || (ts === prevGlobalBa.latestTs && seq >= prevGlobalBa.seq)) {
+          prevGlobalBa.display = rawBa;
+          prevGlobalBa.latestTs = ts;
+          prevGlobalBa.seq = seq;
+        }
+      }
+
+      if (ymKey) {
+        if (!entry.baByYM.has(ymKey)) entry.baByYM.set(ymKey, new Map());
+        const ymBaMap = entry.baByYM.get(ymKey)!;
+        const prevYmBa = ymBaMap.get(baNorm);
+        if (!prevYmBa) {
+          ymBaMap.set(baNorm, {
+            display: rawBa,
+            weight: baWeight,
+            latestTs: ts,
+            seq,
+          });
+        } else {
+          prevYmBa.weight += baWeight;
+          if (ts > prevYmBa.latestTs || (ts === prevYmBa.latestTs && seq >= prevYmBa.seq)) {
+            prevYmBa.display = rawBa;
+            prevYmBa.latestTs = ts;
+            prevYmBa.seq = seq;
+          }
+        }
+      }
+    }
+
+    // Aggregate Sell In VALUE directly from connected Google Sheet
     if (ketType === 'SELL IN') {
-      const dt = extractRecordMonthYearStrict(r);
-      if (dt) {
-        const ymKey = `${dt.year}-${String(dt.monthIndex + 1).padStart(2, '0')}`;
-        if (val > 0) activeSellInYMs.add(ymKey);
+      if (ymKey) {
         entry.sellInByYM.set(ymKey, (entry.sellInByYM.get(ymKey) || 0) + val);
       }
       entry.totalSellInAllMonths += val;
     }
   });
 
-  // Also include stores manually added via customBaProfiles
-  Object.values(customBaProfiles).forEach((profile) => {
-    const tokens = (profile.storeName || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    tokens.forEach((tok) => {
-      ensureStore(
-        tok,
-        profile.coverArea || 'PEKANBARU',
-        profile.region || 'PEKAN BARU',
-        profile.spv || 'WIDODO',
-        profile.baName || '',
-        profile.salesName || 'ILHAMSYAH'
-      );
-    });
-  });
-
-  // Finalize primary Sales for every store
-  stores.forEach((entry) => {
-    if (entry.salesWeights.size > 0) {
-      let bestSales = entry.primarySalesName;
-      let bestWeight = -1;
-      entry.salesWeights.forEach((w, sName) => {
-        if (w > bestWeight) {
-          bestWeight = w;
-          bestSales = sName;
-        }
-      });
-      entry.primarySalesName = bestSales;
-    }
-  });
-
-  return { stores, salesNames, activeSellInYMs };
+  return {
+    stores,
+    salesNames,
+    activeSellInYMs,
+    latestYear: latestYear > 1900 ? latestYear : 2026,
+  };
 }
 
 function getSalesTargetForMonthFromSalesMap(
@@ -3083,6 +3150,8 @@ function computeSingleMonthStoreSellInInternal(
   const rawStoreStats: Array<{
     displayName: string;
     baName: string;
+    trainerName: string;
+    statusBa: 'ADA BA' | 'NON BA';
     coverArea: string;
     region: string;
     salesName: string;
@@ -3110,19 +3179,47 @@ function computeSingleMonthStoreSellInInternal(
     const priorAvg = priorTotal / divisor;
     totalPrior3MonthsAvg += priorAvg;
 
-    const sUp = st.primarySalesName.trim().toUpperCase();
+    // Sales assignment follows the authoritative master file (LIST_NAMA_SALES_DAN_TRAINER.pdf)
+    const resolvedSalesName = st.primarySalesName || 'UNKNOWN';
+
+    const sUp = resolvedSalesName.trim().toUpperCase();
     salesAvgTotal.set(sUp, (salesAvgTotal.get(sUp) || 0) + priorAvg);
     salesStoreCount.set(sUp, (salesStoreCount.get(sUp) || 0) + 1);
 
     const actualSellIn = targetYMKey ? st.sellInByYM.get(targetYMKey) || 0 : st.totalSellInAllMonths;
 
+    // Resolve exact BA dari Google Sheet: prioritaskan BA pada bulan terpilih, lalu BA terbaru di Google Sheet
+    let resolvedBaName = '-';
+    if (targetYMKey) {
+      const ymBaMap = st.baByYM.get(targetYMKey);
+      if (ymBaMap && ymBaMap.size > 0) {
+        resolvedBaName = formatBaDisplayFromStats(ymBaMap);
+      }
+    }
+    if (resolvedBaName === '-' && st.allBaStats.size > 0) {
+      const latestBaYM = Array.from(st.baByYM.keys()).sort().pop();
+      resolvedBaName =
+        (latestBaYM && formatBaDisplayFromStats(st.baByYM.get(latestBaYM))) ||
+        formatBaDisplayFromStats(st.allBaStats);
+    }
+
+    const ymMeta = targetYMKey ? st.metaByYM.get(targetYMKey) : undefined;
+    const resolvedCoverArea =
+      ymMeta && ymMeta.coverArea !== '-' ? ymMeta.coverArea : st.latestMeta.coverArea;
+    const resolvedRegion =
+      ymMeta && ymMeta.region !== '-' ? ymMeta.region : st.latestMeta.region;
+    const resolvedSpv =
+      ymMeta && ymMeta.spv !== '-' ? ymMeta.spv : st.latestMeta.spv;
+
     rawStoreStats.push({
       displayName: st.displayName,
-      baName: st.baName,
-      coverArea: st.coverArea,
-      region: st.region,
-      salesName: st.primarySalesName,
-      spv: st.spv,
+      baName: resolvedBaName,
+      trainerName: st.trainerName,
+      statusBa: st.statusBa,
+      coverArea: resolvedCoverArea !== '-' ? resolvedCoverArea : '-',
+      region: resolvedRegion !== '-' ? resolvedRegion : 'PEKAN BARU',
+      salesName: resolvedSalesName !== '-' ? resolvedSalesName : 'UNKNOWN',
+      spv: resolvedSpv !== '-' ? resolvedSpv : 'WIDODO',
       priorTotal,
       priorAvg,
       actualSellIn,
@@ -3193,6 +3290,8 @@ function computeSingleMonthStoreSellInInternal(
     return {
       storeName: st.displayName,
       baName: st.baName,
+      trainerName: st.trainerName,
+      statusBa: st.statusBa,
       coverArea: st.coverArea,
       region: st.region,
       salesName: st.salesName,
@@ -3214,7 +3313,12 @@ function computeSingleMonthStoreSellInInternal(
     };
   });
 
-  storeItems.sort((a, b) => b.targetSellIn - a.targetSellIn || b.prior3MonthsAvgSellIn - a.prior3MonthsAvgSellIn);
+  storeItems.sort(
+    (a, b) =>
+      b.targetSellIn - a.targetSellIn ||
+      b.prior3MonthsAvgSellIn - a.prior3MonthsAvgSellIn ||
+      a.storeName.localeCompare(b.storeName)
+  );
 
   const overallAch = totalEffectiveTargetSellIn > 0 ? (totalActualSellIn / totalEffectiveTargetSellIn) * 100 : 0;
 
@@ -3315,24 +3419,25 @@ export function computeMonthlyStoreSellInLookup(
 export function computeStoreSellInMatrix(
   records: TransactionRecord[],
   selectedMonth?: string,
-  year: number = 2026
+  year?: number
 ): StoreSellInMatrixResult {
   const normMonth = normalizeMonthKey(selectedMonth);
   const formulaMode = loadStoreSellInFormulaMode();
   const universe = buildStoreSellInUniverse(records);
+  const effectiveYear = year && year > 1900 ? year : universe.latestYear;
 
   if (normMonth !== 'ALL') {
-    return computeSingleMonthStoreSellInInternal(universe, normMonth, year, formulaMode);
+    return computeSingleMonthStoreSellInInternal(universe, normMonth, effectiveYear, formulaMode);
   }
 
   const configuredMonths = getConfiguredMonthKeys();
   if (configuredMonths.length === 0) {
-    return computeSingleMonthStoreSellInInternal(universe, 'ALL', year, formulaMode);
+    return computeSingleMonthStoreSellInInternal(universe, 'ALL', effectiveYear, formulaMode);
   }
 
   // Accumulate across all configured months
   const monthlyResults = configuredMonths.map((mk) =>
-    computeSingleMonthStoreSellInInternal(universe, mk, year, formulaMode)
+    computeSingleMonthStoreSellInInternal(universe, mk, effectiveYear, formulaMode)
   );
 
   const accMap = new Map<
@@ -3379,6 +3484,9 @@ export function computeStoreSellInMatrix(
         });
       }
       const acc = accMap.get(k)!;
+      if (st.baName && st.baName !== '-') {
+        acc.base = { ...st };
+      }
       acc.sumPriorTotal += st.prior3MonthsTotalSellIn;
       acc.sumPriorAvg += st.prior3MonthsAvgSellIn;
       acc.sumContribution += st.contributionPct;
@@ -3434,7 +3542,12 @@ export function computeStoreSellInMatrix(
     });
   });
 
-  stores.sort((a, b) => b.targetSellIn - a.targetSellIn || b.prior3MonthsAvgSellIn - a.prior3MonthsAvgSellIn);
+  stores.sort(
+    (a, b) =>
+      b.targetSellIn - a.targetSellIn ||
+      b.prior3MonthsAvgSellIn - a.prior3MonthsAvgSellIn ||
+      a.storeName.localeCompare(b.storeName)
+  );
 
   return {
     stores,
